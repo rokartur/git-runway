@@ -64,7 +64,13 @@ One path instead of switches.
 ## Use
 
 ```sh
-cargo install --path .
+curl -fsSL https://raw.githubusercontent.com/rokartur/git-runway/main/install.sh | sh
+```
+
+The script puts the release binary for macOS or Linux (arm64, x86_64) in `~/.local/bin`.
+Rust is not necessary. From source: `cargo install --git https://github.com/rokartur/git-runway`.
+
+```sh
 cd your-repo
 git runway init        # writes .runway.toml, installs pre-push and pre-commit hooks
 $EDITOR .runway.toml   # set the gates
