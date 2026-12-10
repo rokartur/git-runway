@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 250" role="img" aria-labelledby="t d">
+<title id="t">How an item moves through git-runway</title>
+<desc id="d">Agents submit branches to a queue kept in git refs. The drain replays a batch onto main and runs all gates at once. On a pass, one ref transaction moves main and removes the items from the queue. On a failure, a parallel prefix search finds the culprit: the prefixes that passed land, the culprit gets a failure card, and an agent claims it, fixes it and submits again.</desc>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#3d444d;--panel:#161b22;--ok:#3fb950;--bad:#f85149;--ok-bg:#12261e;--bad-bg:#2d1418;--old:#6e7681}}
+svg{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.bg{fill:var(--bg)}
+.box{fill:var(--panel);stroke:var(--line)}
+.pass{fill:var(--ok-bg);stroke:var(--ok)}
+.fail{fill:var(--bad-bg);stroke:var(--bad)}
+.old{fill:var(--old)}
+.strong{fill:var(--fg)}
+.green{fill:var(--ok)}
+.red{fill:var(--bad)}
+.title{fill:var(--fg);font-size:13px;font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px}
+.mid{text-anchor:middle}
+.arrow{fill:none;stroke:var(--muted);stroke-width:1.5}
+.arrow.green{fill:none;stroke:var(--ok)}
+.arrow.red{fill:none;stroke:var(--bad)}
+.grid{fill:none;stroke:var(--line);stroke-dasharray:2 4}
+</style>
+<defs>
+<marker id="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z"/></marker>
+<marker id="mg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="green" d="M0 0 8 4 0 8z"/></marker>
+<marker id="mr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="red" d="M0 0 8 4 0 8z"/></marker>
+</defs>
+<rect class="bg" width="880" height="250" rx="8"/>
+
+<text x="16" y="38">agents, one worktree each</text>
+<g class="mono mid">
+<rect class="box" x="16" y="50" width="112" height="24" rx="12"/><text x="72" y="66">fix-login</text>
+<rect class="box" x="16" y="80" width="112" height="24" rx="12"/><text x="72" y="96">add-search</text>
+<rect class="box" x="16" y="110" width="112" height="24" rx="12"/><text x="72" y="126">bump-deps</text>
+</g>
+<path class="arrow" d="M128 92H174" marker-end="url(#m)"/><text class="mid" x="151" y="84">submit</text>
+
+<g class="mid">
+<rect class="box" x="176" y="64" width="128" height="56" rx="8"/><text class="title" x="240" y="88">queue</text><text class="mono" x="240" y="106">refs/runway/q/*</text>
+<path class="arrow" d="M304 92H334" marker-end="url(#m)"/>
+<rect class="box" x="336" y="64" width="128" height="56" rx="8"/><text class="title" x="400" y="88">batch</text><text x="400" y="106">replayed onto main</text>
+<path class="arrow" d="M464 92H494" marker-end="url(#m)"/>
+<rect class="box" x="496" y="64" width="128" height="56" rx="8"/><text class="title" x="560" y="88">gates</text><text x="560" y="106">all at once</text>
+<path class="arrow green" d="M624 92H686" marker-end="url(#mg)"/><text class="green" x="655" y="84">pass</text>
+<rect class="pass" x="688" y="64" width="176" height="56" rx="8"/><text class="title" x="776" y="88">one ref transaction</text><text x="776" y="106">main moves, items dequeue</text>
+<path class="arrow green" d="M776 64V40" marker-end="url(#mg)"/>
+<rect class="pass" x="736" y="14" width="80" height="24" rx="12"/><text class="strong mono" x="776" y="30">main</text>
+
+<rect class="box" x="496" y="176" width="128" height="56" rx="8"/><text class="title" x="560" y="200">culprit search</text><text x="560" y="218">prefixes in parallel</text>
+<path class="arrow green" d="M624 204H776V122" marker-end="url(#mg)"/><text class="green" x="700" y="196">prefixes that passed</text>
+<path class="arrow red" d="M496 204H322" marker-end="url(#mr)"/><text class="red" x="409" y="196">culprit</text>
+<rect class="fail" x="160" y="176" width="160" height="56" rx="8"/><text class="title" x="240" y="200">failure card</text><text class="mono" x="240" y="218">refs/runway/failed/*</text>
+</g>
+<path class="arrow red" d="M560 120V174" marker-end="url(#mr)"/><text class="red" x="568" y="151">fail</text>
+<path class="arrow" d="M240 176V122" marker-end="url(#m)"/><text x="248" y="153">claim, fix, submit</text>
+</svg>

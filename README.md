@@ -2,35 +2,33 @@
 
 A local merge queue for parallel coding agents. Branches are verified in batches on
 warm worktrees, and only passing work reaches `main`. A Rust reimplementation of the
-ideas in [git-mq](https://github.com/stefanpenner/git-mq), with four changes:
+ideas in [git-mq](https://github.com/stefanpenner/git-mq).
 
-1. **One state, in git refs.** Queue, failures, claims, worktree leases, the drain lock and
-   the event log all live under `refs/runway/*`. Landing is one `git update-ref` transaction
-   that moves `main` and dequeues the landed items, or does neither. There is no
-   `state.json`, no state lock and no reconcile step: a drain killed with `SIGKILL` leaves
-   nothing to repair (`tests/e2e.rs`, `a_killed_drain_leaves_nothing_to_repair`).
-2. **Parallel culprit search.** When a batch fails, up to `jobs` prefixes of the batch are
-   verified at once, each in its own worktree. One bad item in a batch of 8 costs 3 gate
-   durations of wall time with 7 jobs, where a sequential bisect costs 5.
-3. **Gates that do not wait for each other.** All gates of a run start together and the
-   first failure kills the rest: a run costs the slowest gate, not the sum.
-4. **A small surface.** One path instead of switches.
+![Agents submit branches to a queue in git refs. A batch is replayed onto main and all gates run at once. A pass lands in one ref transaction. A failure starts a parallel culprit search: the prefixes that passed land, the culprit gets a failure card.](docs/flow.svg)
 
-|                             | git-mq | git-runway |
-| --------------------------- | -----: | ---------: |
-| commands                    |     27 |         21 |
-| command-line flags          |     58 |          4 |
-| config keys                 |     62 |         16 |
-| Rust lines in `src/`        | 15,901 |      3,617 |
-| direct crate dependencies   |     11 |          7 |
+## A failed batch costs 3 gate runs, not 5
+
+![Item 7 of a batch of 8 is bad. A sequential bisect takes 5 gate runs of wall time. git-runway with 7 jobs verifies all 7 prefixes at once and takes 3.](docs/search.svg)
+
+When a batch fails, up to `jobs` prefixes of the batch are verified at once, each in its
+own worktree. When the search ends, items 1 to 6 land. All gates of a run also start
+together and the first failure kills the rest: a run costs the slowest gate, not the sum.
 
 ## Measured against git-mq
 
-git-mq at `10ecee9`. The workload is the one from git-mq's `examples/bench.rs`: 100
-branches of one commit, every verified batch pushed to a bare remote. Drain time per item,
-median of paired rounds in which the two tools alternate per batch size: five rounds on a
-Mac Studio (M1 Max, macOS 27), three on a GitHub `ubuntu-latest` runner (x86_64), where
-`.github/workflows/bench.yml` repeats them on demand:
+![Drain time per item in ms for batches of 4, 16, 32 and 64. macOS: git-mq 113, 60, 52, 42, git-runway 74, 34, 28, 20. Linux: git-mq 45, 25, 21, 19, git-runway 26, 11, 9, 7.](docs/bench.svg)
+
+Drain time per item, median of paired rounds, git-mq at `10ecee9`. With a 1 s gate,
+16 items and one of them bad, the queue is empty after 11.9 s with git-mq and after 3.9 s
+with git-runway (Linux: 9.8 s and 4.3 s).
+
+<details>
+<summary><b>Method and numbers</b></summary>
+
+The workload is the one from git-mq's `examples/bench.rs`: 100 branches of one commit,
+every verified batch pushed to a bare remote. In a paired round the two tools alternate
+per batch size. Five rounds ran on a Mac Studio (M1 Max, macOS 27), three on a GitHub
+`ubuntu-latest` runner (x86_64), where `.github/workflows/bench.yml` repeats them on demand.
 
 | batch | git-mq, macOS | git-runway, macOS | git-mq, Linux | git-runway, Linux |
 | ----: | ------------: | ----------------: | ------------: | ----------------: |
@@ -38,10 +36,6 @@ Mac Studio (M1 Max, macOS 27), three on a GitHub `ubuntu-latest` runner (x86_64)
 |    16 |         60 ms |             34 ms |         25 ms |             11 ms |
 |    32 |         52 ms |             28 ms |         21 ms |              9 ms |
 |    64 |         42 ms |             20 ms |         19 ms |              7 ms |
-
-With a 1 s gate, 16 items and one of them bad, the queue is empty after 11.9 s with git-mq
-and after 3.9 s with git-runway (Linux: 9.8 s and 4.3 s): the prefixes that find the culprit
-run at the same time.
 
 Part of the macOS gap is one lookup: `/usr/bin/git` there is an `xcrun` shim that adds about
 6 ms to every call, and a drain makes about 28 calls per batch. git-runway asks
@@ -53,23 +47,19 @@ cargo build --release
 ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16   # the bad item
 ```
 
-## For agents
+</details>
 
-- Every command prints JSON: compact when piped, indented on a terminal.
-- `git runway submit --wait` is one call from "I committed" to the verdict. Exit 0 landed,
-  exit 1 did not, exit 2 the command itself failed (`{"error": ...}` on stderr).
-- A failure card is at most 2 KB of JSON: the gate, its exit code, the end of its output
-  without color codes or progress rewrites, the full log path, the items it was tested on
-  top of, and the fix.
-- Replies carry `next`: the commands that make sense now.
-- No rebase before submit: the queue replays the commits onto `main` in the object store.
-- A stack: `git runway start <task> --from <parent>`. A branch that contains another queued
-  branch waits for it, lands only its own commits, and survives an amend of its parent.
-  `git runway sync` moves those commits onto the parent's new head, or onto `main`.
-- `git runway claim` without an id takes the oldest failure nobody holds.
-- A red `main` pauses the queue with a reason instead of blaming whoever submitted next.
-- `git runway guide` prints the workflow for `AGENTS.md`; `git runway mcp` serves the same
-  commands as MCP tools and sends that guide as the server instructions.
+## A small surface
+
+One path instead of switches.
+
+|                             | git-mq | git-runway |
+| --------------------------- | -----: | ---------: |
+| commands                    |     27 |         21 |
+| command-line flags          |     58 |          4 |
+| config keys                 |     62 |         16 |
+| Rust lines in `src/`        | 15,901 |      3,617 |
+| direct crate dependencies   |     11 |          7 |
 
 ## Use
 
@@ -87,6 +77,30 @@ cd .worktrees/slot-1
 # edit, git commit
 git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 ```
+
+<details>
+<summary><b>For agents</b>: JSON replies, exit codes, failure cards, stacks</summary>
+
+- Every command prints JSON: compact when piped, indented on a terminal.
+- `git runway submit --wait` is one call from "I committed" to the verdict. Exit 0 landed,
+  exit 1 did not, exit 2 the command itself failed (`{"error": ...}` on stderr).
+- A failure card is at most 2 KB of JSON: the gate, its exit code, the end of its output
+  without color codes or progress rewrites, the full log path, the items it was tested on
+  top of, and the fix.
+- Replies carry `next`: the commands that make sense now.
+- No rebase before submit: the queue replays the commits onto `main` in the object store.
+- A stack: `git runway start <task> --from <parent>`. A branch that contains another queued
+  branch waits for it, lands only its own commits, and survives an amend of its parent.
+  `git runway sync` moves those commits onto the parent's new head, or onto `main`.
+- `git runway claim` without an id takes the oldest failure nobody holds.
+- A red `main` pauses the queue with a reason instead of blaming whoever submitted next.
+- `git runway guide` prints the workflow for `AGENTS.md`; `git runway mcp` serves the same
+  commands as MCP tools and sends that guide as the server instructions.
+
+</details>
+
+<details>
+<summary><b>Commands</b>: all 21, and what replaces the git-mq ones</summary>
 
 | command | does |
 | --- | --- |
@@ -123,7 +137,10 @@ git-mq commands without a command here, and what does their job:
 | `wt dag` | `status`: each queued item has `after` (its stack parents) and `blocked_on`. |
 | `wt adopt` | `submit` works from any worktree. Only worktrees from `start` are recycled. |
 
-## Config
+</details>
+
+<details>
+<summary><b>Config</b>: gates, impact, fixer, hooks</summary>
 
 `.runway.toml` is read from the main checkout, never from a submitted branch, so a branch
 cannot change which commands the queue runs. An unknown key is an error.
@@ -169,17 +186,34 @@ misread or a failed query selects `//...`: the list can be too long, never too s
 `the_bazel_starter_builds_only_what_a_change_affects` in `tests/e2e.rs` runs it against
 a real Bazel.
 
-**One queue for several clones.** The repository that runs the gates is the runner:
+**fixer** runs in the failed item's worktree with the failure as JSON on stdin, for the
+first 3 attempts of an item. **hooks** run in the main checkout with `$RUNWAY_ITEM` set and
+the event as JSON on stdin.
+
+</details>
+
+<details>
+<summary><b>One queue for several clones</b></summary>
+
+![Clones push requests to refs/runway/in on the runner. Its post-receive hook takes each request once and starts the drain. The status and wait commands fetch the refs of the runner.](docs/remote.svg)
+
+The repository that runs the gates is the runner:
 `git runway init` there installs a `post-receive` hook. A clone that sets
 `git config runway.remote origin` runs no drain of its own. Its `submit`, `cancel`, `retry`
 and `claim` push a request to the runner, and `status` and `wait` read the runner's refs.
 Worktree leases stay local to each clone.
 
-**fixer** runs in the failed item's worktree with the failure as JSON on stdin, for the
-first 3 attempts of an item. **hooks** run in the main checkout with `$RUNWAY_ITEM` set and
-the event as JSON on stdin.
+</details>
 
-## How it works
+<details>
+<summary><b>State in git refs</b>: no state file, nothing to repair after a kill</summary>
+
+![One git update-ref transaction moves main and green and deletes the queue refs of the landed items, or changes nothing.](docs/refs.svg)
+
+Queue, failures, claims, worktree leases, the drain lock and the event log all live under
+`refs/runway/*`. There is no `state.json`, no state lock and no reconcile step: a drain
+killed with `SIGKILL` leaves nothing to repair (`tests/e2e.rs`,
+`a_killed_drain_leaves_nothing_to_repair`).
 
 ```
 refs/runway/q/<id>        queued item; the commit keeps its head reachable
@@ -201,7 +235,10 @@ fail, search for the first failing prefix, land the prefixes that passed, and mo
 culprit to `failed`. An item whose commits are already on the target by patch id is
 dropped as landed, so a retry after a crash lands nothing twice.
 
-## Verified
+</details>
+
+<details>
+<summary><b>Verified</b>: TLA+ models, Lean proofs, an exhaustive search test</summary>
 
 `formal/Runway.tla` is the TLA+ model of the queue protocol: submit, cancel, retry, claim,
 pause, commits that land on the remote from outside, and two drains of which one can be
@@ -246,7 +283,10 @@ combination of bad items and one clashing pair for batches up to 6 with 1 to 4 j
 asserts that the target stays green, that no item is lost or duplicated, and that the
 culprit is next to a prefix that passed.
 
-## Limits
+</details>
+
+<details>
+<summary><b>Limits</b></summary>
 
 - Unix only (process groups, `sh`, `kill`). Needs git 2.38 or newer.
 - A drain lock whose pid was reused by another process looks live until that process ends.
@@ -257,3 +297,5 @@ culprit is next to a prefix that passed.
   search and the drain loop written in Lean, not about the Rust source.
 - The remote queue trusts everyone who can push to the runner: a request names its own
   author.
+
+</details>

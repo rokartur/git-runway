@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 216" role="img" aria-labelledby="t d">
+<title id="t">One queue for several clones</title>
+<desc id="d">Clones that set runway.remote run no drain. Their submit, cancel, retry and claim push a request to refs/runway/in on the runner. The post-receive hook of the runner takes each request once and starts the drain, which runs the gates and moves main. The status and wait commands of a clone fetch the refs of the runner.</desc>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#3d444d;--panel:#161b22;--ok:#3fb950;--bad:#f85149;--ok-bg:#12261e;--bad-bg:#2d1418;--old:#6e7681}}
+svg{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.bg{fill:var(--bg)}
+.box{fill:var(--panel);stroke:var(--line)}
+.pass{fill:var(--ok-bg);stroke:var(--ok)}
+.fail{fill:var(--bad-bg);stroke:var(--bad)}
+.old{fill:var(--old)}
+.strong{fill:var(--fg)}
+.green{fill:var(--ok)}
+.red{fill:var(--bad)}
+.title{fill:var(--fg);font-size:13px;font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px}
+.mid{text-anchor:middle}
+.arrow{fill:none;stroke:var(--muted);stroke-width:1.5}
+.arrow.green{fill:none;stroke:var(--ok)}
+.arrow.red{fill:none;stroke:var(--bad)}
+.grid{fill:none;stroke:var(--line);stroke-dasharray:2 4}
+</style>
+<defs>
+<marker id="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z"/></marker>
+<marker id="mg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="green" d="M0 0 8 4 0 8z"/></marker>
+</defs>
+<rect class="bg" width="880" height="216" rx="8"/>
+
+<text class="mono" x="16" y="58">git config runway.remote origin</text>
+<rect class="box" x="24" y="80" width="176" height="56" rx="8"/>
+<rect class="box" x="16" y="72" width="176" height="56" rx="8"/>
+<text class="title mid" x="104" y="96">clones</text><text class="mid" x="104" y="114">no drain, own worktree leases</text>
+
+<path class="arrow" d="M200 104H398" marker-end="url(#m)"/>
+<text class="mid" x="299" y="96">submit, cancel, retry, claim</text>
+<text class="mid" x="299" y="120">push a request</text>
+
+<rect class="grid" x="384" y="32" width="480" height="116" rx="8"/>
+<text class="title" x="400" y="56">runner</text><text x="450" y="56">the repository that runs the gates</text>
+<g class="mid">
+<rect class="box" x="400" y="76" width="136" height="56" rx="8"/><text class="title" x="468" y="100">request</text><text class="mono" x="468" y="118">refs/runway/in/&lt;id&gt;</text>
+<path class="arrow" d="M536 104H566" marker-end="url(#m)"/>
+<rect class="box" x="568" y="76" width="136" height="56" rx="8"/><text class="title" x="636" y="100">post-receive hook</text><text x="636" y="118">takes a request once</text>
+<path class="arrow" d="M704 104H734" marker-end="url(#m)"/>
+<rect class="pass" x="736" y="76" width="112" height="56" rx="8"/><text class="title" x="792" y="100">drain</text><text x="792" y="118">gates, then main</text>
+</g>
+
+<path class="arrow" d="M624 148V192H104V138" marker-end="url(#m)"/>
+<text class="mid" x="360" y="184">status, wait: fetch <tspan class="mono">refs/runway/*</tspan></text>
+</svg>

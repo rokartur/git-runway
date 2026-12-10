@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 296" role="img" aria-labelledby="t d">
+<title id="t">Finding one bad item in a batch of 8</title>
+<desc id="d">Item 7 of a batch of 8 is bad. A sequential bisect needs 5 gate runs one after another: the batch, prefixes 1-4, 1-6 and 1-7, then item 8 on top of 1-6. git-runway with 7 jobs needs 3: the batch, all 7 prefixes at once in 7 worktrees, then item 8 on top of 1-6.</desc>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#3d444d;--panel:#161b22;--ok:#3fb950;--bad:#f85149;--ok-bg:#12261e;--bad-bg:#2d1418;--old:#6e7681}}
+svg{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.bg{fill:var(--bg)}
+.box{fill:var(--panel);stroke:var(--line)}
+.pass{fill:var(--ok-bg);stroke:var(--ok)}
+.fail{fill:var(--bad-bg);stroke:var(--bad)}
+.old{fill:var(--old)}
+.strong{fill:var(--fg)}
+.green{fill:var(--ok)}
+.red{fill:var(--bad)}
+.title{fill:var(--fg);font-size:13px;font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px}
+.mid{text-anchor:middle}
+.arrow{fill:none;stroke:var(--muted);stroke-width:1.5}
+.arrow.green{fill:none;stroke:var(--ok)}
+.arrow.red{fill:none;stroke:var(--bad)}
+.grid{fill:none;stroke:var(--line);stroke-dasharray:2 4}
+</style>
+<rect class="bg" width="880" height="296" rx="8"/>
+
+<path class="grid" d="M190 40V268M318 40V268M446 40V268M574 40V268M702 40V268M830 40V268"/>
+<g class="mid"><text x="190" y="286">0</text><text x="318" y="286">1</text><text x="446" y="286">2</text><text x="574" y="286">3</text><text x="702" y="286">4</text><text x="830" y="286">5</text></g>
+<text x="16" y="286">wall time in gate runs</text>
+<text class="title" x="16" y="24">Item 7 of a batch of 8 is bad</text>
+
+<text class="title" x="16" y="66">sequential bisect</text><text x="16" y="82">1 worktree</text>
+<g class="strong mid">
+<rect class="fail" x="192" y="50" width="124" height="24" rx="5"/><text x="254" y="66">1-8 fail</text>
+<rect class="box" x="320" y="50" width="124" height="24" rx="5"/><text x="382" y="66">1-4 pass</text>
+<rect class="box" x="448" y="50" width="124" height="24" rx="5"/><text x="510" y="66">1-6 pass</text>
+<rect class="fail" x="576" y="50" width="124" height="24" rx="5"/><text x="638" y="66">1-7 fail</text>
+<rect class="pass" x="704" y="50" width="124" height="24" rx="5"/><text x="766" y="66">8 passes, lands</text>
+</g>
+
+<text class="title" x="16" y="128">git-runway</text><text x="16" y="144">7 jobs: 7 worktrees at once</text>
+<g class="strong mid">
+<rect class="fail" x="192" y="112" width="124" height="18" rx="5"/><text x="254" y="125">1-8 fail</text>
+<rect class="box" x="320" y="112" width="124" height="18" rx="5"/><text x="382" y="125">1 pass</text>
+<rect class="box" x="320" y="134" width="124" height="18" rx="5"/><text x="382" y="147">1-2 pass</text>
+<rect class="box" x="320" y="156" width="124" height="18" rx="5"/><text x="382" y="169">1-3 pass</text>
+<rect class="box" x="320" y="178" width="124" height="18" rx="5"/><text x="382" y="191">1-4 pass</text>
+<rect class="box" x="320" y="200" width="124" height="18" rx="5"/><text x="382" y="213">1-5 pass</text>
+<rect class="box" x="320" y="222" width="124" height="18" rx="5"/><text x="382" y="235">1-6 pass</text>
+<rect class="fail" x="320" y="244" width="124" height="18" rx="5"/><text x="382" y="257">1-7 fail</text>
+<rect class="pass" x="448" y="112" width="124" height="18" rx="5"/><text x="510" y="125">8 passes, lands</text>
+</g>
+<text class="green" x="584" y="125">done after 3, not 5</text>
+</svg>
