@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 192" role="img" aria-labelledby="t d">
+<title id="t">Landing is one ref transaction</title>
+<desc id="d">Before: refs/heads/main and refs/runway/green point at a1f3c9e, and refs/runway/q holds fix-login and add-search. One git update-ref transaction makes 4 changes or none. After: main and green point at 9c2e41b and the two queue refs are deleted. A drain killed at any step leaves the state before or the state after.</desc>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#3d444d;--panel:#161b22;--ok:#3fb950;--bad:#f85149;--ok-bg:#12261e;--bad-bg:#2d1418;--old:#6e7681}}
+svg{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.bg{fill:var(--bg)}
+.box{fill:var(--panel);stroke:var(--line)}
+.pass{fill:var(--ok-bg);stroke:var(--ok)}
+.fail{fill:var(--bad-bg);stroke:var(--bad)}
+.old{fill:var(--old)}
+.strong{fill:var(--fg)}
+.green{fill:var(--ok)}
+.red{fill:var(--bad)}
+.title{fill:var(--fg);font-size:13px;font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px}
+.mid{text-anchor:middle}
+.arrow{fill:none;stroke:var(--muted);stroke-width:1.5}
+.arrow.green{fill:none;stroke:var(--ok)}
+.arrow.red{fill:none;stroke:var(--bad)}
+.grid{fill:none;stroke:var(--line);stroke-dasharray:2 4}
+</style>
+<defs>
+<marker id="mg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="green" d="M0 0 8 4 0 8z"/></marker>
+</defs>
+<rect class="bg" width="880" height="192" rx="8"/>
+
+<rect class="box" x="16" y="16" width="320" height="132" rx="8"/>
+<text class="title" x="32" y="40">before</text>
+<g class="strong mono">
+<text x="32" y="66">refs/heads/main</text><text x="320" y="66" text-anchor="end">a1f3c9e</text>
+<text x="32" y="88">refs/runway/green</text><text x="320" y="88" text-anchor="end">a1f3c9e</text>
+<text x="32" y="110">refs/runway/q/fix-login</text><text x="320" y="110" text-anchor="end">queued</text>
+<text x="32" y="132">refs/runway/q/add-search</text><text x="320" y="132" text-anchor="end">queued</text>
+</g>
+
+<path class="arrow green" d="M336 82H542" marker-end="url(#mg)"/>
+<text class="strong mono mid" x="440" y="72">git update-ref --stdin</text>
+<text class="green mid" x="440" y="100">4 changes, or none</text>
+
+<rect class="pass" x="544" y="16" width="320" height="132" rx="8"/>
+<text class="title" x="560" y="40">after</text>
+<g class="mono">
+<text class="strong" x="560" y="66">refs/heads/main</text><text class="green" x="848" y="66" text-anchor="end">9c2e41b</text>
+<text class="strong" x="560" y="88">refs/runway/green</text><text class="green" x="848" y="88" text-anchor="end">9c2e41b</text>
+<text x="560" y="110" text-decoration="line-through">refs/runway/q/fix-login</text><text x="848" y="110" text-anchor="end">deleted</text>
+<text x="560" y="132" text-decoration="line-through">refs/runway/q/add-search</text><text x="848" y="132" text-anchor="end">deleted</text>
+</g>
+
+<text x="16" y="178">A drain killed at any step leaves the state before or the state after: there is nothing to repair.</text>
+</svg>

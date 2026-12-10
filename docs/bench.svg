@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 236" role="img" aria-labelledby="t d">
+<title id="t">Drain time per item, git-mq and git-runway</title>
+<desc id="d">Milliseconds per item for batch sizes 4, 16, 32 and 64, lower is better. macOS, M1 Max: git-mq 113, 60, 52, 42; git-runway 74, 34, 28, 20. Linux, x86_64 runner: git-mq 45, 25, 21, 19; git-runway 26, 11, 9, 7. Each panel has its own scale.</desc>
+<style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#3d444d;--panel:#161b22;--ok:#3fb950;--bad:#f85149;--ok-bg:#12261e;--bad-bg:#2d1418;--old:#6e7681}}
+svg{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.bg{fill:var(--bg)}
+.box{fill:var(--panel);stroke:var(--line)}
+.pass{fill:var(--ok-bg);stroke:var(--ok)}
+.fail{fill:var(--bad-bg);stroke:var(--bad)}
+.old{fill:var(--old)}
+.strong{fill:var(--fg)}
+.green{fill:var(--ok)}
+.red{fill:var(--bad)}
+.title{fill:var(--fg);font-size:13px;font-weight:600}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px}
+.mid{text-anchor:middle}
+.arrow{fill:none;stroke:var(--muted);stroke-width:1.5}
+.arrow.green{fill:none;stroke:var(--ok)}
+.arrow.red{fill:none;stroke:var(--bad)}
+.grid{fill:none;stroke:var(--line);stroke-dasharray:2 4}
+</style>
+<rect class="bg" width="880" height="236" rx="8"/>
+
+<text class="title" x="16" y="22">macOS, M1 Max</text><text x="124" y="22">ms per item, lower is better</text>
+<text class="title" x="456" y="22">Linux, x86_64 runner</text>
+<text x="16" y="60">batch 4</text><text x="16" y="104">batch 16</text><text x="16" y="148">batch 32</text><text x="16" y="192">batch 64</text>
+<text x="456" y="60">batch 4</text><text x="456" y="104">batch 16</text><text x="456" y="148">batch 32</text><text x="456" y="192">batch 64</text>
+
+<rect class="old" x="84" y="40" width="280" height="13" rx="3"/><text x="370" y="51">113</text>
+<rect class="old" x="84" y="84" width="149" height="13" rx="3"/><text x="239" y="95">60</text>
+<rect class="old" x="84" y="128" width="129" height="13" rx="3"/><text x="219" y="139">52</text>
+<rect class="old" x="84" y="172" width="104" height="13" rx="3"/><text x="194" y="183">42</text>
+<rect class="old" x="524" y="40" width="280" height="13" rx="3"/><text x="810" y="51">45</text>
+<rect class="old" x="524" y="84" width="156" height="13" rx="3"/><text x="686" y="95">25</text>
+<rect class="old" x="524" y="128" width="131" height="13" rx="3"/><text x="661" y="139">21</text>
+<rect class="old" x="524" y="172" width="118" height="13" rx="3"/><text x="648" y="183">19</text>
+
+<g class="green" font-weight="600">
+<rect x="84" y="56" width="183" height="13" rx="3"/><text x="273" y="67">74</text>
+<rect x="84" y="100" width="84" height="13" rx="3"/><text x="174" y="111">34</text>
+<rect x="84" y="144" width="69" height="13" rx="3"/><text x="159" y="155">28</text>
+<rect x="84" y="188" width="50" height="13" rx="3"/><text x="140" y="199">20</text>
+<rect x="524" y="56" width="162" height="13" rx="3"/><text x="692" y="67">26</text>
+<rect x="524" y="100" width="68" height="13" rx="3"/><text x="598" y="111">11</text>
+<rect x="524" y="144" width="56" height="13" rx="3"/><text x="586" y="155">9</text>
+<rect x="524" y="188" width="44" height="13" rx="3"/><text x="574" y="199">7</text>
+</g>
+
+<rect class="old" x="16" y="216" width="12" height="12" rx="3"/><text x="34" y="226">git-mq</text>
+<rect class="green" x="92" y="216" width="12" height="12" rx="3"/><text x="110" y="226">git-runway</text>
+</svg>
