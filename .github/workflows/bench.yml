@@ -1,0 +1,33 @@
+name: Bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Build git-mq at 10ecee9
+        run: |
+          git clone -q https://github.com/stefanpenner/git-mq /tmp/git-mq
+          git -C /tmp/git-mq checkout -q 10ecee9
+          cargo build --release --manifest-path /tmp/git-mq/Cargo.toml --bin git-mq --example bench
+      - name: Three interleaved rounds, git-mq then git-lane
+        run: |
+          ulimit -n 10240
+          export PATH=/tmp/git-mq/target/release:$PATH
+          mq=/tmp/git-mq/target/release/examples/bench
+          for round in 1 2 3; do
+            echo "== round $round: no-op gate, 100 items"
+            $mq --agents 100 --commits-per-agent 1 --batch-sizes 4,16,32,64 2>&1 | grep batch_size
+            ./bench.sh 4 16 32 64
+            echo "== round $round: gate 1 s, 16 items, 1 bad"
+            $mq --agents 16 --commits-per-agent 1 --batch-sizes 16 --gate-secs 1 --fail-rate 0.0625 2>&1 | grep batch_size
+            ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16
+          done

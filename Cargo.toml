@@ -1,0 +1,17 @@
+[package]
+name = "git-lane"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Local merge queue for parallel coding agents: one state in git refs, parallel bisect."
+keywords = ["git", "merge-queue", "agents"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+globset = "0.4"
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
