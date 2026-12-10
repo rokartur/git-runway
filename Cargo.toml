@@ -1,6 +1,6 @@
 [package]
 name = "git-runway"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Local merge queue for parallel coding agents: one state in git refs, parallel bisect."
