@@ -159,6 +159,8 @@ target = "main"
 push = "origin"      # push each verified batch; also follows what lands on the remote
 batch = 8            # most items verified together
 jobs = 4             # worktrees used at once to find a failing item
+worktrees = ".agents/worktrees"  # where the task worktrees are; default .worktrees
+worktree_cmd = "coworktree"      # git subcommand whose `add` makes a task worktree; default worktree
 impact = "tools/affected.sh"
 fixer = "claude -p 'Fix the failure described on stdin, commit, run: git runway submit'"
 
@@ -176,6 +178,10 @@ retry_exit = [75]               # exit codes that mean "not this change"
 retry_output = ["connection reset"]
 ```
 
+**Task worktrees** are made by `git <worktree_cmd> add --detach --force <path> <commit>`
+in `worktrees`, a path below the main checkout. The worktrees a gate runs in are always
+made by `git worktree`, so a gate sees only what is committed. Change `worktrees` when
+`git runway status` lists no worktree: a task that has one stays at the old path.
 **Gates** of one run start together on the same tree, and the first that fails stops the
 others. Steps that need an order go in one gate: `run = "make build && make test"`.
 A retry needs a reason: `retries` without `retry_exit` or `retry_output` is a config

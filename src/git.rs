@@ -287,7 +287,8 @@ pub fn replay(repo: &Repo, tip: &str, tip_tree: &str, commits: &[Commit]) -> Res
 }
 
 /// Puts `wt` at `sha` with no untracked files; ignored build caches stay warm.
-pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str) -> Result<()> {
+/// A missing worktree is made with `git <add_cmd> add`.
+pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, add_cmd: &str) -> Result<()> {
     if wt.join(".git").exists() {
         git(wt, &["checkout", "--quiet", "--detach", "--force", sha])?;
         git(wt, &["clean", "--quiet", "-fd"])?;
@@ -298,7 +299,7 @@ pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str) -> Result<()> {
         std::fs::remove_dir_all(wt)?;
     }
     let path = wt.to_str().context("non-utf8 worktree path")?;
-    repo.git(&["worktree", "add", "--quiet", "--detach", "--force", path, sha])?;
+    repo.git(&[add_cmd, "add", "--quiet", "--detach", "--force", path, sha])?;
     Ok(())
 }
 

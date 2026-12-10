@@ -1,6 +1,7 @@
 use crate::git::Repo;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+use std::path::{Component, Path};
 
 pub const FILE: &str = ".runway.toml";
 
@@ -9,6 +10,8 @@ target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
 # jobs = 4            # worktrees used at once to isolate a failing item
+# worktrees = ".worktrees"   # where the task worktrees are, below the main checkout
+# worktree_cmd = "worktree"  # git subcommand whose `add` makes a task worktree
 # impact = "cmd"      # changed files on stdin, affected targets on stdout, see README
 # fixer = "cmd"       # runs in the failed item's worktree, failure card on stdin
 
@@ -85,6 +88,10 @@ pub struct Config {
     pub batch: usize,
     #[serde(default = "default_jobs")]
     pub jobs: usize,
+    #[serde(default = "default_worktrees")]
+    pub worktrees: String,
+    #[serde(default = "default_worktree_cmd")]
+    pub worktree_cmd: String,
     pub impact: Option<String>,
     pub fixer: Option<String>,
     #[serde(default)]
@@ -130,6 +137,14 @@ fn default_jobs() -> usize {
     4
 }
 
+pub fn default_worktrees() -> String {
+    ".worktrees".into()
+}
+
+fn default_worktree_cmd() -> String {
+    "worktree".into()
+}
+
 fn default_timeout() -> u64 {
     600
 }
@@ -145,6 +160,14 @@ pub fn parse(text: &str) -> Result<Config> {
     let config: Config = toml::from_str(text)?;
     if config.batch == 0 || config.jobs == 0 {
         bail!("batch and jobs must be at least 1");
+    }
+    let inside = Path::new(&config.worktrees).components().all(|part| matches!(part, Component::Normal(_)));
+    if config.worktrees.is_empty() || !inside {
+        bail!("worktrees {:?} must be a path below the main checkout", config.worktrees);
+    }
+    let word = config.worktree_cmd.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if config.worktree_cmd.is_empty() || config.worktree_cmd.starts_with('-') || !word {
+        bail!("worktree_cmd {:?} must be the name of a git subcommand", config.worktree_cmd);
     }
     if config.gates.is_empty() {
         bail!("no [[gate]]: without a gate every submit would land unverified");
@@ -188,6 +211,16 @@ mod tests {
     fn a_typo_is_an_error_not_a_silent_default() {
         let error = parse("bacth = 2\n[[gate]]\nname='t'\nrun='true'").unwrap_err();
         assert!(format!("{error:#}").contains("bacth"));
+    }
+
+    #[test]
+    fn worktrees_stay_below_the_main_checkout_and_the_command_is_a_plain_name() {
+        let gate = "\n[[gate]]\nname='t'\nrun='true'";
+        let config = parse(&format!("worktrees = '.agents/worktrees'\nworktree_cmd = 'coworktree'{gate}")).unwrap();
+        assert_eq!((config.worktrees.as_str(), config.worktree_cmd.as_str()), (".agents/worktrees", "coworktree"));
+        for bad in ["worktrees = '../out'", "worktrees = '/tmp/out'", "worktrees = ''", "worktree_cmd = '--exec=x'", "worktree_cmd = 'a b'"] {
+            assert!(parse(&format!("{bad}{gate}")).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1,21 +1,22 @@
+use crate::config::Config;
 use crate::git::{self, Repo};
 use crate::state::{del, meta, now, put, Entry, Lease, Snapshot, NS};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-pub fn slot_path(repo: &Repo, slot: &str) -> PathBuf {
-    repo.main_root().join(".worktrees").join(slot)
+pub fn slot_path(repo: &Repo, config: &Config, slot: &str) -> PathBuf {
+    repo.main_root().join(&config.worktrees).join(slot)
 }
 
 /// A worktree on a new branch `task` cut from the target, or from the branch `from` to stack
 /// on it. Reuses a free slot, so ignored build caches stay warm. Running it again for the
 /// same task returns the same worktree.
-pub fn start(repo: &Repo, target: &str, task: &str, by: &str, from: Option<&str>) -> Result<Value> {
+pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&str>) -> Result<Value> {
     let snap = Snapshot::load(repo)?;
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
     if let Some(lease) = leases.iter().find(|lease| lease.value.task == task) {
-        return Ok(started(repo, &lease.name, task, false));
+        return Ok(started(repo, config, &lease.name, task, false));
     }
     if !repo.try_git(&["check-ref-format", "--branch", task])?.ok() {
         bail!("{task:?} is not a valid branch name");
@@ -23,7 +24,7 @@ pub fn start(repo: &Repo, target: &str, task: &str, by: &str, from: Option<&str>
     if repo.try_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{task}")])?.ok() {
         bail!("branch {task} already exists: pick another task name");
     }
-    let parent = from.unwrap_or(target);
+    let parent = from.unwrap_or(&config.target);
     let Some(base) = branch_tip(repo, parent)? else { bail!("no branch {parent} to start from") };
     let lease = Lease { task: task.to_string(), by: by.to_string(), at: now(), from: from.map(String::from), base: base.clone() };
     let lease = meta(repo, &lease, None)?;
@@ -36,18 +37,18 @@ pub fn start(repo: &Repo, target: &str, task: &str, by: &str, from: Option<&str>
             break slot;
         }
     };
-    let prepared = prepare(repo, &base, &slot, task);
+    let prepared = prepare(repo, config, &base, &slot, task);
     if prepared.is_err() {
         // Without this a failed checkout would keep the slot leased forever.
         repo.git(&["update-ref", "-d", &format!("{}wt/{slot}", crate::state::NS)])?;
     }
     prepared?;
-    Ok(started(repo, &slot, task, true))
+    Ok(started(repo, config, &slot, task, true))
 }
 
-fn prepare(repo: &Repo, base: &str, slot: &str, task: &str) -> Result<()> {
-    let path = slot_path(repo, slot);
-    git::checkout_clean(repo, &path, base)?;
+fn prepare(repo: &Repo, config: &Config, base: &str, slot: &str, task: &str) -> Result<()> {
+    let path = slot_path(repo, config, slot);
+    git::checkout_clean(repo, &path, base, &config.worktree_cmd)?;
     git::git(&path, &["checkout", "--quiet", "-b", task])?;
     Ok(())
 }
@@ -106,8 +107,8 @@ pub fn sync(repo: &Repo, target: &str) -> Result<Value> {
     Ok(json!({ "state": "synced", "branch": branch, "onto": onto.0, "head": repo.git(&["rev-parse", "HEAD"])? }))
 }
 
-fn started(repo: &Repo, slot: &str, task: &str, created: bool) -> Value {
-    let path = slot_path(repo, slot);
+fn started(repo: &Repo, config: &Config, slot: &str, task: &str, created: bool) -> Value {
+    let path = slot_path(repo, config, slot);
     json!({
         "task": task,
         "branch": task,
@@ -120,8 +121,9 @@ fn started(repo: &Repo, slot: &str, task: &str, created: bool) -> Value {
 /// Why the leased worktree must not be recycled yet, or None when nothing would be lost.
 /// Why the task's worktree cannot be recycled. `landed` is the head of its item that just
 /// landed: a stacked branch at that head still holds its parent's commits, which is fine.
-pub fn busy(repo: &Repo, target: &str, lease: &Entry<Lease>, landed: Option<&str>) -> Result<Option<String>> {
-    let path = slot_path(repo, &lease.name);
+pub fn busy(repo: &Repo, config: &Config, lease: &Entry<Lease>, landed: Option<&str>) -> Result<Option<String>> {
+    let target = &config.target;
+    let path = slot_path(repo, config, &lease.name);
     if path.join(".git").exists() && !git::git(&path, &["status", "--porcelain"])?.is_empty() {
         return Ok(Some("it has uncommitted or untracked files".into()));
     }
@@ -134,10 +136,10 @@ pub fn busy(repo: &Repo, target: &str, lease: &Entry<Lease>, landed: Option<&str
 }
 
 /// Returns the worktree to the pool: detached at the target, task branch deleted.
-pub fn free(repo: &Repo, target: &str, lease: &Entry<Lease>) -> Result<()> {
-    let path = slot_path(repo, &lease.name);
+pub fn free(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<()> {
+    let path = slot_path(repo, config, &lease.name);
     if path.join(".git").exists() {
-        git::git(&path, &["checkout", "--quiet", "--detach", "--force", target])?;
+        git::git(&path, &["checkout", "--quiet", "--detach", "--force", &config.target])?;
         git::git(&path, &["clean", "--quiet", "-fd"])?;
     }
     repo.try_git(&["branch", "--quiet", "-D", "--", &lease.value.task])?;
@@ -145,28 +147,28 @@ pub fn free(repo: &Repo, target: &str, lease: &Entry<Lease>) -> Result<()> {
     Ok(())
 }
 
-pub fn release(repo: &Repo, target: &str, task: &str, force: bool) -> Result<Value> {
+pub fn release(repo: &Repo, config: &Config, task: &str, force: bool) -> Result<Value> {
     let snap = Snapshot::load(repo)?;
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
     let Some(lease) = leases.iter().find(|lease| lease.value.task == task) else {
         bail!("no leased worktree for task {task}");
     };
-    let mut reply = json!({ "released": task, "worktree": slot_path(repo, &lease.name) });
-    if let Some(reason) = busy(repo, target, lease, None)? {
+    let mut reply = json!({ "released": task, "worktree": slot_path(repo, config, &lease.name) });
+    if let Some(reason) = busy(repo, config, lease, None)? {
         if !force {
             bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git runway release {task} --force");
         }
-        let kept = keep(repo, lease)?;
+        let kept = keep(repo, config, lease)?;
         reply["next"] = json!([format!("git branch {task} {kept}   # brings the work back")]);
         reply["kept"] = json!(kept);
     }
-    free(repo, target, lease)?;
+    free(repo, config, lease)?;
     Ok(reply)
 }
 
 /// Snapshots the task's commits and uncommitted files into refs/runway/kept/<task>.
-fn keep(repo: &Repo, lease: &Entry<Lease>) -> Result<String> {
-    let path = slot_path(repo, &lease.name);
+fn keep(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<String> {
+    let path = slot_path(repo, config, &lease.name);
     let name = format!("{NS}kept/{}", lease.value.task);
     let mut commit = branch_tip(repo, &lease.value.task)?;
     if path.join(".git").exists() {

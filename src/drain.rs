@@ -283,7 +283,7 @@ fn suspect(probe: &Probe, n: usize, fail: &Failure) -> Result<Option<usize>> {
 fn run_probes(probe: &Probe, prefixes: &[usize], tally: &mut Tally) -> Result<Vec<Option<Failure>>> {
     let slot = |index: usize| probe.repo.runway_dir().join("verify").join(index.to_string());
     for (index, &prefix) in prefixes.iter().enumerate() {
-        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix])?;
+        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix], "worktree")?;
     }
     let verdicts: Vec<Result<gate::Verdict>> = std::thread::scope(|scope| {
         let running: Vec<_> = prefixes
@@ -376,8 +376,8 @@ fn after_land(repo: &Repo, config: &Config, snap: &Snapshot, items: &[&Entry<Ite
     for item in items {
         let lease = leases.iter().find(|lease| Some(&lease.value.task) == item.value.branch.as_ref());
         if let Some(lease) = lease {
-            if wt::busy(repo, &config.target, lease, Some(&item.value.head))?.is_none() {
-                wt::free(repo, &config.target, lease)?;
+            if wt::busy(repo, config, lease, Some(&item.value.head))?.is_none() {
+                wt::free(repo, config, lease)?;
             }
         }
         if let Some(hook) = &config.hooks.landed {

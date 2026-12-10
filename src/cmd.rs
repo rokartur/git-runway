@@ -20,6 +20,12 @@ pub fn agent(repo: &Repo) -> String {
     named.unwrap_or_else(|| repo.root.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
+/// The configured worktree directory; the default when the config does not load, so that
+/// `init` and `uninstall` still work on a broken config.
+fn worktrees_dir(repo: &Repo) -> String {
+    config::load(repo).map_or_else(|_| config::default_worktrees(), |config| config.worktrees)
+}
+
 pub fn init(repo: &Repo) -> Result<Value> {
     let path = repo.main_root().join(config::FILE);
     let created = !path.exists();
@@ -28,10 +34,11 @@ pub fn init(repo: &Repo) -> Result<Value> {
     }
     let exclude = repo.common.join("info").join("exclude");
     let excluded = std::fs::read_to_string(&exclude).unwrap_or_default();
-    if !excluded.lines().any(|line| line == ".worktrees/") {
+    let ignored = format!("{}/", worktrees_dir(repo));
+    if !excluded.lines().any(|line| line == ignored) {
         std::fs::create_dir_all(exclude.parent().unwrap())?;
         let mut file = std::fs::File::options().create(true).append(true).open(&exclude)?;
-        writeln!(file, ".worktrees/")?;
+        writeln!(file, "{ignored}")?;
     }
     Ok(json!({
         "config": path,
@@ -255,8 +262,8 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
             let lease = snap.list::<Lease>("wt/")?.into_iter().find(|lease| lease.value.task == id);
             if let Some(lease) = lease.filter(|_| repo.remote().is_some() && reply["state"] == "landed") {
                 let tip = repo.git(&["rev-parse", &format!("refs/heads/{id}")])?;
-                if wt::busy(repo, &config.target, &lease, Some(&tip))?.is_none() {
-                    wt::free(repo, &config.target, &lease)?;
+                if wt::busy(repo, &config, &lease, Some(&tip))?.is_none() {
+                    wt::free(repo, &config, &lease)?;
                 }
             }
             return Ok(reply);
@@ -394,7 +401,7 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
                 "from": lease.value.from,
                 "by": lease.value.by,
                 "age_s": now().saturating_sub(lease.value.at),
-                "worktree": wt::slot_path(repo, &lease.name),
+                "worktree": wt::slot_path(repo, &config, &lease.name),
             })
         })
         .collect();
@@ -575,7 +582,7 @@ pub fn impact(repo: &Repo, other: Option<&str>) -> Result<Value> {
 pub fn uninstall(repo: &Repo) -> Result<Value> {
     Ok(json!({
         "removed_hooks": hook::uninstall(repo)?,
-        "kept": [config::FILE, "refs/runway/*", ".worktrees/"],
+        "kept": [config::FILE, "refs/runway/*", format!("{}/", worktrees_dir(repo))],
         "next": ["git runway init   # installs the hooks again"],
     }))
 }
@@ -605,7 +612,7 @@ pub fn resume(repo: &Repo) -> Result<Value> {
 pub fn start(repo: &Repo, task: &str, from: Option<&str>) -> Result<Value> {
     let config = config::load(repo)?;
     mirror(repo, &config)?;
-    wt::start(repo, &config.target, task, &agent(repo), from)
+    wt::start(repo, &config, task, &agent(repo), from)
 }
 
 pub fn sync(repo: &Repo) -> Result<Value> {
@@ -617,7 +624,7 @@ pub fn sync(repo: &Repo) -> Result<Value> {
 pub fn release(repo: &Repo, task: &str, force: bool) -> Result<Value> {
     let config = config::load(repo)?;
     mirror(repo, &config)?;
-    wt::release(repo, &config.target, task, force)
+    wt::release(repo, &config, task, force)
 }
 
 pub fn stats(repo: &Repo) -> Result<Value> {

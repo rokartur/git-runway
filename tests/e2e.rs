@@ -683,6 +683,33 @@ fn start_is_idempotent_and_release_keeps_unlanded_work() {
 }
 
 #[test]
+fn task_worktrees_use_the_configured_directory_and_command() {
+    let config = format!("worktrees = '.agents/worktrees'\nworktree_cmd = 'tracewt'\n{GATE}");
+    let lab = lab("wtconfig", &config);
+    let bin = lab.base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let shim = bin.join("git-tracewt");
+    std::fs::write(&shim, "#!/bin/sh\necho \"$@\" >> \"$TRACE\"\nexec git worktree \"$@\"\n").unwrap();
+    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let trace = lab.base.join("trace");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let envs = [("PATH", path.as_str()), ("TRACE", trace.to_str().unwrap())];
+
+    let (code, stdout, stderr) = run(&lab.root, BIN, &["start", "job"], &envs);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    let wt = lab.root.join(".agents/worktrees/slot-1");
+    assert!(wt.join(".git").exists(), "{stdout}");
+    assert!(std::fs::read_to_string(&trace).unwrap().starts_with("add "), "the task worktree was not made by worktree_cmd");
+
+    commit_file(&wt, "a.txt", "a");
+    let (code, reply) = runway(&wt, &["submit", "--wait"]);
+    assert_eq!((code, reply["state"].as_str()), (0, Some("landed")), "{reply}");
+    // The gate's own worktree is made by plain git worktree: one traced call, from start.
+    assert_eq!(std::fs::read_to_string(&trace).unwrap().lines().count(), 1);
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), git(&lab.root, &["rev-parse", "main"]));
+}
+
+#[test]
 fn submit_refuses_work_that_would_not_be_queued() {
     let lab = lab("refuse", GATE);
     let (code, reply) = runway(&lab.root, &["submit"]);
