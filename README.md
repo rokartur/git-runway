@@ -61,8 +61,7 @@ One path instead of switches.
 | Rust lines in `src/`        | 15,901 |      3,617 |
 | direct crate dependencies   |     11 |          7 |
 
-<details>
-<summary><b>Use</b>: install, and the two commands an agent needs</summary>
+## Use
 
 ```sh
 cargo install --path .
@@ -78,8 +77,6 @@ cd .worktrees/slot-1
 # edit, git commit
 git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 ```
-
-</details>
 
 <details>
 <summary><b>For agents</b>: JSON replies, exit codes, failure cards, stacks</summary>
