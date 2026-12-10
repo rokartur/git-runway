@@ -3,6 +3,9 @@ target = "main"
 push = "origin"       # push every verified batch to this remote
 # batch = 8           # most items verified together
 # jobs = 4            # worktrees used at once to isolate a failing item
+worktrees = ".agents/worktrees"
+# shortcut: git-coworktree exists only on Artur's machines, drop this key elsewhere
+worktree_cmd = "coworktree"
 # impact = "cmd"      # changed files on stdin, affected targets on stdout, see README
 # fixer = "cmd"       # runs in the failed item's worktree, failure card on stdin
 
