@@ -102,6 +102,9 @@ git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 - A red `main` pauses the queue with a reason instead of blaming whoever submitted next.
 - `git runway guide` prints the workflow for `AGENTS.md`; `git runway mcp` serves the same
   commands as MCP tools and sends that guide as the server instructions.
+- An agent skill is in [`skills/git-runway`](skills/git-runway): how to land a task, read
+  the verdict, and add the queue to a repo. Install it with
+  `npx skills add rokartur/git-runway`.
 
 </details>
 
