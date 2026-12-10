@@ -23,7 +23,7 @@ The user wants the queue in a repo that has no `.runway.toml`: follow [SETUP.md]
 
 ## Rules the guide does not state
 
-- `.worktrees/` and `.git/runway/` belong to the queue. Worktree cleanup, `git worktree remove` and `git clean` stay out of them.
+- The `slot-N` worktrees (in `worktrees` of `.runway.toml`, by default `.worktrees/`) and `.git/runway/` belong to the queue. Worktree cleanup, `git worktree remove` and `git clean` stay out of them.
 - `--no-verify` on a commit or a push to the target is the user's call. Ask first.
 - `.runway.toml` is read from the main checkout. A change to it lands like any other change and takes effect once the main checkout has it.
 - The `runway_*` MCP tools are the same commands. Use whichever the session has.
