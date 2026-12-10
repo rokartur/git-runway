@@ -1,0 +1,19 @@
+# git-runway reads this file from the main checkout, never from a submitted branch.
+target = "main"
+push = "origin"       # push every verified batch to this remote
+# batch = 8           # most items verified together
+# jobs = 4            # worktrees used at once to isolate a failing item
+# impact = "cmd"      # changed files on stdin, affected targets on stdout, see README
+# fixer = "cmd"       # runs in the failed item's worktree, failure card on stdin
+
+[[gate]]
+name = "test"
+# shortcut: offload exists only on Artur's MacBook, use plain cargo when another machine runs the queue
+run = "offload 'cargo gc clippy --all-targets -- -D warnings && cargo gc test'"
+# paths = ["src/**"]  # run only when a changed file matches
+timeout = 1200        # seconds
+# retries = 2         # run again after a failure that is not the change's fault:
+# retry_exit = [75]   #   one of these exit codes,
+# retry_output = ["connection reset"]  # or one of these texts in the output
+# A gate that writes the failed targets or files to "$RUNWAY_FAILED", one per line,
+# lets the queue name the culprit of a batch in one more run.
