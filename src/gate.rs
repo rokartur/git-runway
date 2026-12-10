@@ -21,7 +21,7 @@ pub struct Failure {
     pub tail: String,
     pub log: PathBuf,
     pub targets: Vec<String>,
-    /// What the gate listed in $LANE_FAILED: the targets or files that failed.
+    /// What the gate listed in $RUNWAY_FAILED: the targets or files that failed.
     pub failed: Vec<String>,
 }
 
@@ -74,7 +74,7 @@ fn run_gate(gate: &Gate, wt: &Path, logs: &Path, label: &str, targets: &[String]
         if failed.exists() {
             std::fs::remove_file(&failed)?;
         }
-        let end = run.wait(&[("LANE_TARGETS", &targets.join(" ")), ("LANE_FAILED", &failed.to_string_lossy())])?;
+        let end = run.wait(&[("RUNWAY_TARGETS", &targets.join(" ")), ("RUNWAY_FAILED", &failed.to_string_lossy())])?;
         if end.ok() || end.stopped {
             return Ok((None, attempt));
         }
@@ -146,7 +146,7 @@ pub fn touches(target: &str, name: &str) -> bool {
 }
 
 fn applies(gate: &Gate, files: &[String], has_impact: bool, targets: &[String]) -> Result<bool> {
-    if has_impact && targets.is_empty() && gate.run.contains("LANE_TARGETS") {
+    if has_impact && targets.is_empty() && gate.run.contains("RUNWAY_TARGETS") {
         return Ok(false);
     }
     if gate.paths.is_empty() {
@@ -244,7 +244,7 @@ mod tests {
     use crate::config::parse;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lane-gate-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("runway-gate-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -286,7 +286,7 @@ mod tests {
         let by_text = parse(&format!("[[gate]]\nname='t'\nrun='{flaky}'\nretries=1\nretry_output=['connection reset']")).unwrap();
         assert!(verify(&by_text, &dir, &[], &dir, "b").unwrap().fail.is_none());
 
-        let real = parse("[[gate]]\nname='t'\nrun='echo x >> runs; echo ours >> $LANE_FAILED; exit 1'\nretries=3\nretry_exit=[75]").unwrap();
+        let real = parse("[[gate]]\nname='t'\nrun='echo x >> runs; echo ours >> $RUNWAY_FAILED; exit 1'\nretries=3\nretry_exit=[75]").unwrap();
         let verdict = verify(&real, &dir, &[], &dir, "c").unwrap();
         assert_eq!((verdict.retries, verdict.fail.unwrap().failed), (0, vec!["ours".to_string()]));
         assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap(), "x\n");
@@ -307,9 +307,9 @@ mod tests {
     fn impact_targets_reach_the_gate_and_an_empty_list_skips_it() {
         let dir = scratch("impact");
         let prefix_each_line = "while read -r file; do echo //$file; done";
-        let config = parse(&format!("impact = '{prefix_each_line}'\n[[gate]]\nname='t'\nrun='test \"$LANE_TARGETS\" = \"//a //b\"'")).unwrap();
+        let config = parse(&format!("impact = '{prefix_each_line}'\n[[gate]]\nname='t'\nrun='test \"$RUNWAY_TARGETS\" = \"//a //b\"'")).unwrap();
         assert!(verify(&config, &dir, &["a".into(), "b".into()], &dir, "x").unwrap().fail.is_none());
-        let none = parse("impact = 'true'\n[[gate]]\nname='t'\nrun='echo $LANE_TARGETS; false'").unwrap();
+        let none = parse("impact = 'true'\n[[gate]]\nname='t'\nrun='echo $RUNWAY_TARGETS; false'").unwrap();
         assert!(verify(&none, &dir, &["a".into()], &dir, "y").unwrap().fail.is_none());
     }
 }

@@ -36,7 +36,7 @@ fn handle(method: &str, params: &Value) -> Option<Value> {
         "initialize" => Some(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2024-11-05"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "git-lane", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "git-runway", "version": env!("CARGO_PKG_VERSION") },
             "instructions": cmd::GUIDE,
         })),
         "ping" => Some(json!({})),
@@ -57,16 +57,16 @@ fn call(name: &str, args: &Value) -> Result<Value> {
     let need = |key: &str| text(key).with_context(|| format!("missing argument {key}"));
     let flag = |key: &str, default: bool| args[key].as_bool().unwrap_or(default);
     match name {
-        "lane_status" => cmd::status(&repo, text("id")),
-        "lane_start" => cmd::start(&repo, &need("task")?, text("from").as_deref()),
-        "lane_sync" => cmd::sync(&repo),
-        "lane_submit" => cmd::submit(&repo, flag("urgent", false), flag("wait", true)),
-        "lane_wait" => cmd::wait_for(&repo, text("id")),
-        "lane_claim" => cmd::claim(&repo, text("id").as_deref()),
-        "lane_cancel" => cmd::cancel(&repo, &need("id")?),
-        "lane_retry" => cmd::retry(&repo, &need("id")?),
-        "lane_impact" => cmd::impact(&repo, text("other").as_deref()),
-        "lane_release" => cmd::release(&repo, &need("task")?, flag("force", false)),
+        "runway_status" => cmd::status(&repo, text("id")),
+        "runway_start" => cmd::start(&repo, &need("task")?, text("from").as_deref()),
+        "runway_sync" => cmd::sync(&repo),
+        "runway_submit" => cmd::submit(&repo, flag("urgent", false), flag("wait", true)),
+        "runway_wait" => cmd::wait_for(&repo, text("id")),
+        "runway_claim" => cmd::claim(&repo, text("id").as_deref()),
+        "runway_cancel" => cmd::cancel(&repo, &need("id")?),
+        "runway_retry" => cmd::retry(&repo, &need("id")?),
+        "runway_impact" => cmd::impact(&repo, text("other").as_deref()),
+        "runway_release" => cmd::release(&repo, &need("task")?, flag("force", false)),
         _ => bail!("unknown tool {name}"),
     }
 }
@@ -85,56 +85,56 @@ fn tools() -> Vec<Value> {
     };
     vec![
         tool(
-            "lane_start",
+            "runway_start",
             "Get a worktree on a new branch for a task. Do all edits and commits there.",
             json!({ "task": task, "cwd": cwd, "from": { "type": "string", "description": "Stack on this branch instead of the target." } }),
             &["task"],
         ),
         tool(
-            "lane_sync",
+            "runway_sync",
             "Rebase the branch in cwd onto its stack parent, or onto the target. Use after a conflict card.",
             json!({ "cwd": cwd }),
             &["cwd"],
         ),
         tool(
-            "lane_submit",
+            "runway_submit",
             "Queue the branch checked out in cwd and wait for the verdict: landed, or failed with a failure card.",
             json!({ "cwd": cwd, "urgent": flag("Land before normal items."), "wait": flag("Default true. False returns at once.") }),
             &["cwd"],
         ),
         tool(
-            "lane_wait",
+            "runway_wait",
             "Wait for a queued item's verdict. Use after a submit that did not wait.",
             json!({ "id": id, "cwd": cwd }),
             &[],
         ),
         tool(
-            "lane_status",
+            "runway_status",
             "The queue, failures and next actions. With id: that item with its full failure card.",
             json!({ "id": id, "cwd": cwd }),
             &[],
         ),
         tool(
-            "lane_claim",
+            "runway_claim",
             "Take a failed item before fixing it, so no other agent fixes it too. Returns its failure card. Without id: the oldest failure nobody holds.",
             json!({ "id": id, "cwd": cwd }),
             &[],
         ),
-        tool("lane_cancel", "Remove an item from the queue or the failures.", json!({ "id": id, "cwd": cwd }), &["id"]),
+        tool("runway_cancel", "Remove an item from the queue or the failures.", json!({ "id": id, "cwd": cwd }), &["id"]),
         tool(
-            "lane_retry",
+            "runway_retry",
             "Queue a failed item again with the same commits. Only when its card shows a failure the item did not cause.",
             json!({ "id": id, "cwd": cwd }),
             &["id"],
         ),
         tool(
-            "lane_impact",
+            "runway_impact",
             "What the queue would run for the branch in cwd: changed files, impact targets, and which gates run. With other: what the two branches share.",
             json!({ "cwd": cwd, "other": { "type": "string", "description": "Another branch to compare with." } }),
             &["cwd"],
         ),
         tool(
-            "lane_release",
+            "runway_release",
             "Return a task's worktree to the pool. Refuses to drop unlanded work unless force is true.",
             json!({ "task": task, "cwd": cwd, "force": flag("Discard unlanded work.") }),
             &["task"],

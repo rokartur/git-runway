@@ -550,7 +550,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-lane"
+name = "git-runway"
 version = "0.1.0"
 dependencies = [
  "anyhow",

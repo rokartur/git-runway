@@ -113,12 +113,12 @@ mod tests {
             summary: "ż".repeat(900),
             tail: "łódź \"quoted\"\n\u{1}".repeat(2000),
             files: (0..200).map(|n| format!("src/file{n}.rs")).collect(),
-            fix: "git lane submit --wait".into(),
+            fix: "git runway submit --wait".into(),
             ..Default::default()
         };
         let small = bounded(card);
         assert!(serde_json::to_string(&small).unwrap().len() <= MAX_CARD_BYTES);
-        assert_eq!(small.fix, "git lane submit --wait");
+        assert_eq!(small.fix, "git runway submit --wait");
         assert_eq!(small.reason, "gate_failed");
     }
 

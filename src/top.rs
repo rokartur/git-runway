@@ -43,7 +43,7 @@ enum Request {
 /// The queue for a person: live, with the selected item's failure card and keys to act on it.
 pub fn top(repo: &Repo) -> Result<()> {
     if !std::io::stdout().is_terminal() {
-        bail!("top needs a terminal: use git lane status");
+        bail!("top needs a terminal: use git runway status");
     }
     let mut terminal = ratatui::init();
     let result = run(repo, &mut terminal);
@@ -152,7 +152,7 @@ fn draw(frame: &mut Frame, view: &View) {
         (None, true) => "draining".to_string(),
         (None, false) => "idle".to_string(),
     };
-    let title = format!("git-lane  {} @ {}  {state}", text(&status["target"]), short(&text(&status["tip"])));
+    let title = format!("git-runway  {} @ {}  {state}", text(&status["target"]), short(&text(&status["tip"])));
     frame.render_widget(Paragraph::new(title).style(Style::new().add_modifier(Modifier::BOLD)), header);
 
     let rows = rows(status);

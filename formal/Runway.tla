@@ -1,8 +1,8 @@
-------------------------------- MODULE Lane -------------------------------
-\* git-lane's refs and the processes that change them.
+------------------------------- MODULE Runway -------------------------------
+\* git-runway's refs and the processes that change them.
 \* Each action is one `git update-ref --stdin` transaction, or one read of the refs.
 \* Elsewhere: stacks and batch order in Stack.tla, worktree leases in Lease.tla,
-\* the culprit search in lean/Lane.lean. A conflict counts as bad work.
+\* the culprit search in lean/Runway.lean. A conflict counts as bad work.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -24,13 +24,13 @@ Tree      == [work : SUBSET Work, outside : 0..MaxOutside, red : BOOLEAN]
 Tree0     == [work |-> {}, outside |-> 0, red |-> FALSE]
 
 VARIABLES
-    q,       \* refs/lane/q/<id>: the queued version, 0 for no ref
-    failed,  \* refs/lane/failed/<id>
-    claim,   \* refs/lane/claim/<id>: its owner
-    lock,    \* refs/lane/drain: the drain that holds it
-    paused,  \* refs/lane/paused
+    q,       \* refs/runway/q/<id>: the queued version, 0 for no ref
+    failed,  \* refs/runway/failed/<id>
+    claim,   \* refs/runway/claim/<id>: its owner
+    lock,    \* refs/runway/drain: the drain that holds it
+    paused,  \* refs/runway/paused
     target,  \* refs/heads/<target>
-    green,   \* refs/lane/green: the last tree the gates passed on
+    green,   \* refs/runway/green: the last tree the gates passed on
     remote,  \* the target branch on the push remote
     pc,      \* where each drain process is
     snap,    \* what a drain read at the start of its cycle

@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// Local merge queue for parallel coding agents. Every command prints JSON.
 #[derive(Parser)]
-#[command(name = "git-lane", version)]
+#[command(name = "git-runway", version)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -28,7 +28,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write a starter .lane.toml and install the pre-push and pre-commit hooks.
+    /// Write a starter .runway.toml and install the pre-push and pre-commit hooks.
     Init,
     /// Get a worktree on a new branch for a task. Reuses a free pooled worktree.
     Start {

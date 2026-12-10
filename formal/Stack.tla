@@ -1,6 +1,6 @@
 ------------------------------- MODULE Stack -------------------------------
 \* Stacked items: what submit records (src/cmd.rs) and which batch the plan picks (src/plan.rs).
-\* A whole drain cycle is one step here: Lane.tla has the interleavings and the crashes.
+\* A whole drain cycle is one step here: Runway.tla has the interleavings and the crashes.
 \* A conflict counts as bad work.
 EXTENDS Naturals
 

@@ -2,9 +2,9 @@ use crate::git::Repo;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-pub const FILE: &str = ".lane.toml";
+pub const FILE: &str = ".runway.toml";
 
-pub const STARTER: &str = r#"# git-lane reads this file from the main checkout, never from a submitted branch.
+pub const STARTER: &str = r#"# git-runway reads this file from the main checkout, never from a submitted branch.
 target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
@@ -20,12 +20,12 @@ run = "echo 'replace me with your build and test command'"
 # retries = 2         # run again after a failure that is not the change's fault:
 # retry_exit = [75]   #   one of these exit codes,
 # retry_output = ["connection reset"]  # or one of these texts in the output
-# A gate that writes the failed targets or files to "$LANE_FAILED", one per line,
+# A gate that writes the failed targets or files to "$RUNWAY_FAILED", one per line,
 # lets the queue name the culprit of a batch in one more run.
 "#;
 
 /// For a Bazel workspace: only the targets a batch can affect are built and tested.
-pub const BAZEL_STARTER: &str = r#"# git-lane reads this file from the main checkout, never from a submitted branch.
+pub const BAZEL_STARTER: &str = r#"# git-runway reads this file from the main checkout, never from a submitted branch.
 target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
@@ -54,12 +54,12 @@ code=$?
 
 [[gate]]
 name = "bazel"
-# What failed to build or test goes to $LANE_FAILED: the queue then checks the item that
+# What failed to build or test goes to $RUNWAY_FAILED: the queue then checks the item that
 # affects it first. Exit 4: everything built and none of the affected rules is a test.
 run = '''
-{ bazel test $LANE_TARGETS 2>&1; echo $? > "$LANE_FAILED.code"; } | tee "$LANE_FAILED.out"
-sed -n -e 's|^\(//[^ ]*\) .*FAILED.*|\1|p' -e 's|^Target \(//[^ ]*\) failed to build.*|\1|p' "$LANE_FAILED.out" > "$LANE_FAILED"
-code=$(cat "$LANE_FAILED.code")
+{ bazel test $RUNWAY_TARGETS 2>&1; echo $? > "$RUNWAY_FAILED.code"; } | tee "$RUNWAY_FAILED.out"
+sed -n -e 's|^\(//[^ ]*\) .*FAILED.*|\1|p' -e 's|^Target \(//[^ ]*\) failed to build.*|\1|p' "$RUNWAY_FAILED.out" > "$RUNWAY_FAILED"
+code=$(cat "$RUNWAY_FAILED.code")
 [ "$code" -eq 0 ] || [ "$code" -eq 4 ]
 '''
 timeout = 3600
@@ -137,7 +137,7 @@ fn default_timeout() -> u64 {
 pub fn load(repo: &Repo) -> Result<Config> {
     let path = repo.main_root().join(FILE);
     let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("no {}; run: git lane init", path.display()))?;
+        .with_context(|| format!("no {}; run: git runway init", path.display()))?;
     parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn bazel_starter_config_is_valid() {
         let config = parse(BAZEL_STARTER).unwrap();
-        assert!(config.impact.unwrap().contains("bazel query") && config.gates[0].run.contains("$LANE_TARGETS"));
+        assert!(config.impact.unwrap().contains("bazel query") && config.gates[0].run.contains("$RUNWAY_TARGETS"));
     }
 
     #[test]

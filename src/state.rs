@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Everything git-lane knows lives under this ref namespace:
+/// Everything git-runway knows lives under this ref namespace:
 /// q/<id> queued, failed/<id> quarantined, claim/<id>, wt/<slot> worktree lease,
 /// kept/<task> work a forced release took out, in/<id> a request from a clone,
 /// drain lock, paused, green (last verified target sha), log (event chain).
-pub const NS: &str = "refs/lane/";
+pub const NS: &str = "refs/runway/";
 pub const CLAIM_TTL_SECS: u64 = 30 * 60;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,7 +93,7 @@ pub struct Entry<T> {
     pub value: T,
 }
 
-/// All lane refs read in one `git for-each-ref`, so a command decides on one consistent view.
+/// All runway refs read in one `git for-each-ref`, so a command decides on one consistent view.
 pub struct Snapshot {
     refs: BTreeMap<String, (String, String)>,
 }

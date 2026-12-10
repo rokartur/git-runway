@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Model-checks Lane.tla, Stack.tla and Lease.tla with TLC. Each mutant config removes one guard and must fail.
-# Then checks the Lean proofs in formal/lean/Lane.lean.
+# Model-checks Runway.tla, Stack.tla and Lease.tla with TLC. Each mutant config removes one guard and must fail.
+# Then checks the Lean proofs in formal/lean/Runway.lean.
 # Needs `tlc` on PATH, or java plus TLA2TOOLS_JAR=/path/to/tla2tools.jar, and `lean` on PATH or LEAN=/path/to/lean.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -41,12 +41,12 @@ breaks() {
   fi
 }
 
-holds Lane Lane.cfg
-holds Lane LaneLocal.cfg
-holds Lane LaneLive.cfg
-breaks Lane MutantNoPushGuard.cfg "Invariant NoDroppedLands is violated"
-breaks Lane MutantNoClaimGuard.cfg "Invariant ClaimOnFailure is violated"
-breaks Lane MutantNoRecheck.cfg "Temporal property Settles was violated"
+holds Runway Runway.cfg
+holds Runway RunwayLocal.cfg
+holds Runway RunwayLive.cfg
+breaks Runway MutantNoPushGuard.cfg "Invariant NoDroppedLands is violated"
+breaks Runway MutantNoClaimGuard.cfg "Invariant ClaimOnFailure is violated"
+breaks Runway MutantNoRecheck.cfg "Temporal property Settles was violated"
 holds Stack Stack.cfg
 breaks Stack MutantNoHold.cfg "Invariant ParentFirst is violated"
 breaks Stack MutantNoCancelStack.cfg "Invariant StackWhole is violated"
@@ -55,11 +55,11 @@ breaks Lease MutantNoLeaseGuard.cfg "Invariant SlotIsMine is violated"
 breaks Lease MutantNoBusyGuard.cfg "Invariant NoLostWork is violated"
 
 # Lean exits 0 on a proof with `sorry` and only warns, so any output at all is a failure.
-proofs="$("${LEAN:-lean}" lean/Lane.lean 2>&1)"
+proofs="$("${LEAN:-lean}" lean/Runway.lean 2>&1)"
 if [ $? -eq 0 ] && [ -z "$proofs" ]; then
-  echo "ok    lean/Lane.lean: $(grep -c '^theorem' lean/Lane.lean) theorems"
+  echo "ok    lean/Runway.lean: $(grep -c '^theorem' lean/Runway.lean) theorems"
 else
-  echo "FAIL  lean/Lane.lean"
+  echo "FAIL  lean/Runway.lean"
   echo "$proofs" | tail -30
   failed=1
 fi

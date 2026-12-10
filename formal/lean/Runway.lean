@@ -1,5 +1,5 @@
 /-
-  Proofs for the pure core of git-lane. Lean 4 core only, no Mathlib, no sorry.
+  Proofs for the pure core of git-runway. Lean 4 core only, no Mathlib, no sorry.
 
   Mirrors:
     src/search.rs   `search`, `picks` and the `hint` guess, on a target known to be green
@@ -12,7 +12,7 @@
   `drain_sound_and_complete`, which says so.
 -/
 
-namespace Lane
+namespace Runway
 
 /-! ## One round -/
 
@@ -503,4 +503,4 @@ theorem keepStart_prefix (max : Nat) (cs : List Char) : ∃ dropped, keepStart m
       exact ⟨d, by simp [keepStart, h, hd]⟩
     · exact ⟨c :: cs, by simp [keepStart, h]⟩
 
-end Lane
+end Runway

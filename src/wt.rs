@@ -113,7 +113,7 @@ fn started(repo: &Repo, slot: &str, task: &str, created: bool) -> Value {
         "branch": task,
         "worktree": path,
         "created": created,
-        "next": [format!("cd {}", path.display()), "git commit ...", "git lane submit --wait"],
+        "next": [format!("cd {}", path.display()), "git commit ...", "git runway submit --wait"],
     })
 }
 
@@ -154,7 +154,7 @@ pub fn release(repo: &Repo, target: &str, task: &str, force: bool) -> Result<Val
     let mut reply = json!({ "released": task, "worktree": slot_path(repo, &lease.name) });
     if let Some(reason) = busy(repo, target, lease, None)? {
         if !force {
-            bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git lane release {task} --force");
+            bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git runway release {task} --force");
         }
         let kept = keep(repo, lease)?;
         reply["next"] = json!([format!("git branch {task} {kept}   # brings the work back")]);
@@ -164,7 +164,7 @@ pub fn release(repo: &Repo, target: &str, task: &str, force: bool) -> Result<Val
     Ok(reply)
 }
 
-/// Snapshots the task's commits and uncommitted files into refs/lane/kept/<task>.
+/// Snapshots the task's commits and uncommitted files into refs/runway/kept/<task>.
 fn keep(repo: &Repo, lease: &Entry<Lease>) -> Result<String> {
     let path = slot_path(repo, &lease.name);
     let name = format!("{NS}kept/{}", lease.value.task);

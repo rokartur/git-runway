@@ -23,7 +23,7 @@ pub fn drain(repo: &Repo) -> Result<Value> {
         bail!("this clone follows {remote}: the queue runs there");
     }
     let config = config::load(repo)?;
-    let logs = repo.lane_dir().join("logs");
+    let logs = repo.runway_dir().join("logs");
     std::fs::create_dir_all(&logs)?;
     prune_logs(&logs)?;
     let mut batches = 0;
@@ -48,8 +48,8 @@ pub fn ensure_drain(repo: &Repo) -> Result<()> {
     if repo.remote().is_some() || snap.sha("paused").is_some() || drain_pid(&snap)?.is_some() {
         return Ok(());
     }
-    std::fs::create_dir_all(repo.lane_dir())?;
-    let log = File::options().create(true).append(true).open(repo.lane_dir().join("drain.log"))?;
+    std::fs::create_dir_all(repo.runway_dir())?;
+    let log = File::options().create(true).append(true).open(repo.runway_dir().join("drain.log"))?;
     Command::new(std::env::current_exe()?)
         .arg("drain")
         .current_dir(repo.main_root())
@@ -146,7 +146,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
         let card = Card {
             reason: "cycle".into(),
             summary: format!("{id} waits for an item that waits for {id}"),
-            fix: format!("git lane cancel {id}, land the other item, then submit {id} again"),
+            fix: format!("git runway cancel {id}, land the other item, then submit {id} again"),
             ..Default::default()
         };
         quarantine(repo, config, entry(id), card)?;
@@ -184,7 +184,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
                     summary: format!("{id} does not apply on {}@{}", config.target, short(&base)),
                     files,
                     tested: base.clone(),
-                    fix: format!("on branch {id}: git lane sync, resolve, then: git lane submit --wait"),
+                    fix: format!("on branch {id}: git runway sync, resolve, then: git runway submit --wait"),
                     ..Default::default()
                 };
                 quarantine(repo, config, item, card)?;
@@ -212,7 +212,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
                 Found::Culprit { good, bad, fail } => (good, Some((bad - 1, fail))),
                 Found::BaseBroken(fail) => {
                     let reason = format!(
-                        "{} is red with no queued item applied: gate `{}` fails on {} (log: {}). Fix {}, then: git lane resume",
+                        "{} is red with no queued item applied: gate `{}` fails on {} (log: {}). Fix {}, then: git runway resume",
                         config.target,
                         fail.gate,
                         short(&base),
@@ -260,14 +260,14 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// The first item whose own changes reach a target the gate listed in $LANE_FAILED, as the
+/// The first item whose own changes reach a target the gate listed in $RUNWAY_FAILED, as the
 /// prefix that ends with it. One impact run per item, so only for a failure that names targets.
 fn suspect(probe: &Probe, n: usize, fail: &Failure) -> Result<Option<usize>> {
     if fail.failed.is_empty() {
         return Ok(None);
     }
     // The run of the whole batch left it checked out here.
-    let wt = probe.repo.lane_dir().join("verify").join("0");
+    let wt = probe.repo.runway_dir().join("verify").join("0");
     for index in 0..n {
         let files = git::changed(probe.repo, &[&probe.tips[index], &probe.tips[index + 1]])?;
         let label = format!("{}-i{index}", probe.stamp);
@@ -281,7 +281,7 @@ fn suspect(probe: &Probe, n: usize, fail: &Failure) -> Result<Option<usize>> {
 
 /// Verifies the given prefixes at once, one worktree each. None is a pass.
 fn run_probes(probe: &Probe, prefixes: &[usize], tally: &mut Tally) -> Result<Vec<Option<Failure>>> {
-    let slot = |index: usize| probe.repo.lane_dir().join("verify").join(index.to_string());
+    let slot = |index: usize| probe.repo.runway_dir().join("verify").join(index.to_string());
     for (index, &prefix) in prefixes.iter().enumerate() {
         git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix])?;
     }
@@ -331,7 +331,7 @@ fn land(
             return Ok(false);
         }
         let spec = format!("{tip}:refs/heads/{}", config.target);
-        let out = git::run(&repo.root, &["push", "--quiet", remote, &spec], &[("LANE_DRAIN", "1")], None)?;
+        let out = git::run(&repo.root, &["push", "--quiet", remote, &spec], &[("RUNWAY_DRAIN", "1")], None)?;
         if !out.ok() {
             if out.stderr.contains("non-fast-forward") || out.stderr.contains("fetch first") {
                 return Ok(false);
@@ -382,7 +382,7 @@ fn after_land(repo: &Repo, config: &Config, snap: &Snapshot, items: &[&Entry<Ite
         }
         if let Some(hook) = &config.hooks.landed {
             let input = json!({ "id": item.value.id, "head": item.value.head, "tip": tip }).to_string();
-            let envs = [("LANE_ITEM", item.value.id.as_str()), ("LANE_TIP", tip)];
+            let envs = [("RUNWAY_ITEM", item.value.id.as_str()), ("RUNWAY_TIP", tip)];
             spawn_detached(repo, hook, &repo.main_root(), &envs, &input, &format!("hook-landed-{}", item.value.id))?;
         }
     }
@@ -410,7 +410,7 @@ fn quarantine(repo: &Repo, config: &Config, entry: &Entry<Item>, card: Card) -> 
 }
 
 fn failure_envs(failed: &Failed) -> [(&str, &str); 2] {
-    [("LANE_ITEM", failed.item.id.as_str()), ("LANE_REASON", failed.card.reason.as_str())]
+    [("RUNWAY_ITEM", failed.item.id.as_str()), ("RUNWAY_REASON", failed.card.reason.as_str())]
 }
 
 /// Runs `fixer` in the worktree that has the failed branch checked out, claimed as "fixer",
@@ -448,7 +448,7 @@ fn gate_card(config: &Config, item: &Item, fail: Failure, tested: &str, on_top_o
         tail: fail.tail,
         log: fail.log.display().to_string(),
         tested: tested.to_string(),
-        fix: format!("commit a fix on branch {}, then: git lane submit --wait", item.id),
+        fix: format!("commit a fix on branch {}, then: git runway submit --wait", item.id),
         ..Default::default()
     }
 }
@@ -475,7 +475,7 @@ pub fn sync_target(repo: &Repo, config: &Config, remote: Option<&str>) -> Result
     }
     if !git::is_ancestor(repo, &local, &theirs)? {
         let reason = format!(
-            "{} and {remote}/{} diverged. Rebase or reset {}, then: git lane resume",
+            "{} and {remote}/{} diverged. Rebase or reset {}, then: git runway resume",
             config.target, config.target, config.target
         );
         pause(repo, &reason)?;
@@ -488,7 +488,7 @@ pub fn sync_target(repo: &Repo, config: &Config, remote: Option<&str>) -> Result
     Ok(Some(repo.git(&["rev-parse", "--verify", &target_ref])?))
 }
 
-/// Appends to the event chain at refs/lane/log. Only the drain writes it.
+/// Appends to the event chain at refs/runway/log. Only the drain writes it.
 /// Appends to the event chain. The drain and the post-receive hook both write it.
 pub fn log_event(repo: &Repo, event: &Value) -> Result<()> {
     loop {
@@ -503,7 +503,7 @@ pub fn log_event(repo: &Repo, event: &Value) -> Result<()> {
 
 /// Starts `cmd` with `input` on stdin and returns the log it writes to.
 fn spawn_detached(repo: &Repo, cmd: &str, cwd: &Path, envs: &[(&str, &str)], input: &str, label: &str) -> Result<PathBuf> {
-    let logs = repo.lane_dir().join("logs");
+    let logs = repo.runway_dir().join("logs");
     let label = label.replace('/', "_");
     let input_path = logs.join(format!("{label}.json"));
     std::fs::write(&input_path, input)?;

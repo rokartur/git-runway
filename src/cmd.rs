@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const GUIDE: &str = include_str!("../GUIDE.md");
 
-/// Who is acting: $LANE_AGENT, or the worktree's directory name.
+/// Who is acting: $RUNWAY_AGENT, or the worktree's directory name.
 pub fn agent(repo: &Repo) -> String {
-    let named = std::env::var("LANE_AGENT").ok().filter(|name| !name.is_empty());
+    let named = std::env::var("RUNWAY_AGENT").ok().filter(|name| !name.is_empty());
     named.unwrap_or_else(|| repo.root.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
@@ -39,8 +39,8 @@ pub fn init(repo: &Repo) -> Result<Value> {
         "hooks": hook::install(repo)?,
         "next": [
             format!("edit {}: set the [[gate]] commands", path.display()),
-            "git lane doctor",
-            "git lane guide   # paste into AGENTS.md",
+            "git runway doctor",
+            "git runway guide   # paste into AGENTS.md",
         ],
     }))
 }
@@ -51,7 +51,7 @@ pub fn submit(repo: &Repo, urgent: bool, wait: bool) -> Result<Value> {
     let head = repo.git(&["rev-parse", "HEAD"])?;
     let branch = git::current_branch(&repo.root)?;
     if branch.as_ref() == Some(target) {
-        bail!("this is {target}: commit on a task branch (git lane start <task>), then submit there");
+        bail!("this is {target}: commit on a task branch (git runway start <task>), then submit there");
     }
     if git::is_dirty(&repo.root)? {
         bail!("uncommitted changes would not be queued: commit them, then submit again");
@@ -81,7 +81,7 @@ pub fn submit(repo: &Repo, urgent: bool, wait: bool) -> Result<Value> {
         "state": "queued",
         "head": head,
         "after": queued.map(|item| item.after),
-        "next": [format!("git lane wait {id}")],
+        "next": [format!("git runway wait {id}")],
     });
     let untracked = repo.git(&["status", "--porcelain"])?.lines().filter(|line| line.starts_with("??")).count();
     if untracked > 0 {
@@ -131,7 +131,7 @@ fn enqueue(repo: &Repo, target: &str, id: &str, head: &str, branch: Option<Strin
         };
         let commit = meta(repo, &item, Some(head))?;
         let mut lines = vec![put(&format!("q/{id}"), &commit, snap.sha(&format!("q/{id}")))];
-        // Every ref of the item is named, also an absent one: formal/Lane.tla counts on it.
+        // Every ref of the item is named, also an absent one: formal/Runway.tla counts on it.
         for stale in [format!("failed/{id}"), format!("claim/{id}")] {
             lines.push(match snap.sha(&stale) {
                 Some(sha) => del(&stale, sha),
@@ -148,7 +148,7 @@ fn enqueue(repo: &Repo, target: &str, id: &str, head: &str, branch: Option<Strin
 fn mirror(repo: &Repo, config: &Config) -> Result<()> {
     let Some(remote) = repo.remote() else { return Ok(()) };
     // Worktree leases and kept work are this clone's own: they are neither fetched nor pruned.
-    repo.git(&["fetch", "--quiet", "--prune", remote, "+refs/lane/*:refs/lane/*", "^refs/lane/wt/*", "^refs/lane/kept/*"])?;
+    repo.git(&["fetch", "--quiet", "--prune", remote, "+refs/runway/*:refs/runway/*", "^refs/runway/wt/*", "^refs/runway/kept/*"])?;
     if sync_target(repo, config, Some(remote))?.is_none() {
         bail!("{} here and on {remote} diverged: reset it to {remote}/{}", config.target, config.target);
     }
@@ -163,7 +163,7 @@ fn request(repo: &Repo, config: &Config, remote: &str, op: &str, id: &str, head:
     repo.git(&["push", "--quiet", remote, &format!("+{commit}:{NS}in/{id}")])?;
     mirror(repo, config)?;
     if Snapshot::load(repo)?.sha(&format!("in/{id}")) == Some(commit.as_str()) {
-        bail!("{remote} did not take the request: run `git lane init` there, it installs the post-receive hook");
+        bail!("{remote} did not take the request: run `git runway init` there, it installs the post-receive hook");
     }
     if let Some(event) = events(repo, Some(50))?.iter().find(|event| event["request"] == json!(nonce)) {
         bail!("{remote} refused: {}", event["why"].as_str().unwrap_or_default());
@@ -264,14 +264,14 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
         seen = Some(item.value);
         log_while_queued = snap.sha("log").map(String::from);
         if let Some(pause) = snap.get::<Pause>("paused")? {
-            return Ok(json!({ "id": id, "state": "paused", "reason": pause.value.reason, "next": ["git lane resume"] }));
+            return Ok(json!({ "id": id, "state": "paused", "reason": pause.value.reason, "next": ["git runway resume"] }));
         }
         if let Some(on) = blocked_on_failed(&snap, &id)? {
             return Ok(json!({
                 "id": id,
                 "state": "blocked",
                 "blocked_on": on,
-                "next": [format!("git lane status {on}"), format!("git lane wait {id}   # after {on} is fixed")],
+                "next": [format!("git runway status {on}"), format!("git runway wait {id}   # after {on} is fixed")],
             }));
         }
         ensure_drain(repo)?;
@@ -313,7 +313,7 @@ fn gone_reply(repo: &Repo, config: &Config, id: &str, seen: Option<&Item>) -> Re
         }
     };
     if !git::unlanded(repo, &config.target, &head, &cuts)?.is_empty() {
-        return Ok(Some(json!({ "id": id, "state": "not_queued", "next": ["git lane submit --wait"] })));
+        return Ok(Some(json!({ "id": id, "state": "not_queued", "next": ["git runway submit --wait"] })));
     }
     let tip = repo.git(&["rev-parse", &config.target])?;
     Ok(Some(json!({ "id": id, "state": "landed", "target": config.target, "tip": tip })))
@@ -360,7 +360,7 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
     for entry in &failed {
         let claimed_by = snap.claimed_by(&entry.name)?;
         if claimed_by.is_none() {
-            next.push(format!("git lane claim {}", entry.name));
+            next.push(format!("git runway claim {}", entry.name));
         }
         failures.push(json!({
             "id": entry.name,
@@ -375,14 +375,14 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
     // The pid in a runner's lock means nothing on this machine: there the lock itself counts.
     let draining = if repo.remote().is_some() { snap.sha("drain").is_some() } else { drain_pid(&snap)?.is_some() };
     if paused.is_some() {
-        next.push("git lane resume".into());
+        next.push("git runway resume".into());
     }
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
     let worktrees: Vec<Value> = leases
         .iter()
         .map(|lease| {
             let task = &lease.value.task;
-            // "working" with a large age is a task nobody submitted: `git lane start <task>` takes it over.
+            // "working" with a large age is a task nobody submitted: `git runway start <task>` takes it over.
             let state = match (rows.iter().find(|row| row["id"] == **task), held.contains(task)) {
                 (Some(row), _) => row["state"].as_str().unwrap_or_default(),
                 (None, true) => "failed",
@@ -458,13 +458,13 @@ fn checkout_of(repo: &Repo, branch: Option<&str>) -> Result<Option<std::path::Pa
 fn claim_seen(repo: &Repo, snap: &Snapshot, id: &str, me: &str) -> Result<Value> {
     let failed = snap.get::<Failed>(&format!("failed/{id}"))?.with_context(|| format!("no failed item {id}"))?;
     if let Some(owner) = snap.claimed_by(id)?.filter(|owner| owner != me) {
-        bail!("{id} is claimed by {owner}: pick another failure from git lane status");
+        bail!("{id} is claimed by {owner}: pick another failure from git runway status");
     }
     let name = format!("claim/{id}");
     let commit = meta(repo, &Claim { by: me.to_string(), at: now() }, None)?;
     // The failure read above must still be there: a resubmit in between deletes it.
     if !git::tx(repo, &[put(&name, &commit, snap.sha(&name)), same(&format!("failed/{id}"), Some(&failed.sha))])? {
-        bail!("{id} was claimed by someone else just now: pick another failure from git lane status");
+        bail!("{id} was claimed by someone else just now: pick another failure from git runway status");
     }
     let mut reply = failed_reply(snap, &failed.value)?;
     reply["claimed_by"] = json!(me);
@@ -506,7 +506,7 @@ pub fn cancel(repo: &Repo, id: &str) -> Result<Value> {
 
 /// Queues a failed item again with the same commits: for a failure that was not its fault.
 pub fn retry(repo: &Repo, id: &str) -> Result<Value> {
-    let queued = json!({ "id": id, "state": "queued", "next": [format!("git lane wait {id}")] });
+    let queued = json!({ "id": id, "state": "queued", "next": [format!("git runway wait {id}")] });
     if let Some(remote) = repo.remote() {
         request(repo, &config::load(repo)?, remote, "retry", id, None, Priority::Normal)?;
         return Ok(queued);
@@ -543,14 +543,14 @@ pub fn fix(repo: &Repo, id: &str) -> Result<Value> {
     let Some(log) = start_fixer(repo, fixer, &failed, snap.sha(&format!("claim/{id}")))? else {
         bail!("{id} was claimed just now, or no worktree has its branch checked out for the fixer to run in");
     };
-    Ok(json!({ "id": id, "fixer": "started", "log": log, "next": [format!("git lane status {id}")] }))
+    Ok(json!({ "id": id, "fixer": "started", "log": log, "next": [format!("git runway status {id}")] }))
 }
 
 /// What the queue would run for this branch: its changed files, the impact targets, the gates.
 /// With `other`: also what the two branches share, so two agents can see a clash before it queues.
 pub fn impact(repo: &Repo, other: Option<&str>) -> Result<Value> {
     let config = config::load(repo)?;
-    let logs = repo.lane_dir().join("logs");
+    let logs = repo.runway_dir().join("logs");
     let files = git::changed(repo, &["--merge-base", &config.target, "HEAD"])?;
     let mut reply = gate::preview(&config, &repo.root, &files, &logs)?;
     let Some(other) = other else { return Ok(reply) };
@@ -575,8 +575,8 @@ pub fn impact(repo: &Repo, other: Option<&str>) -> Result<Value> {
 pub fn uninstall(repo: &Repo) -> Result<Value> {
     Ok(json!({
         "removed_hooks": hook::uninstall(repo)?,
-        "kept": [config::FILE, "refs/lane/*", ".worktrees/"],
-        "next": ["git lane init   # installs the hooks again"],
+        "kept": [config::FILE, "refs/runway/*", ".worktrees/"],
+        "next": ["git runway init   # installs the hooks again"],
     }))
 }
 
@@ -592,7 +592,7 @@ pub fn pause(repo: &Repo, reason: Option<String>) -> Result<Value> {
     on_the_runner(repo)?;
     let reason = reason.unwrap_or_else(|| format!("paused by {}", agent(repo)));
     crate::drain::pause(repo, &reason)?;
-    Ok(json!({ "paused": reason, "next": ["git lane resume"] }))
+    Ok(json!({ "paused": reason, "next": ["git runway resume"] }))
 }
 
 pub fn resume(repo: &Repo) -> Result<Value> {
@@ -669,11 +669,11 @@ pub fn doctor(repo: &Repo) -> Result<Value> {
     check("git >= 2.38", (major, minor) >= (2, 38), format!("{version} has no `merge-tree --write-tree`: upgrade git"));
 
     for name in hook::NAMES {
-        check(&format!("{name} hook"), hook::installed(repo, name)?, "git lane init".into());
+        check(&format!("{name} hook"), hook::installed(repo, name)?, "git runway init".into());
     }
     let snap = Snapshot::load(repo)?;
     let paused = snap.get::<Pause>("paused")?.map(|pause| pause.value.reason);
-    check("queue is running", paused.is_none(), format!("{}; then: git lane resume", paused.unwrap_or_default()));
+    check("queue is running", paused.is_none(), format!("{}; then: git runway resume", paused.unwrap_or_default()));
 
     match config::load(repo) {
         Err(error) => check("config", false, format!("{error:#}")),
@@ -698,17 +698,17 @@ mod tests {
     // The race formal/MutantNoClaimGuard.cfg finds: the failure is gone between read and write.
     #[test]
     fn a_claim_on_a_failure_that_is_gone_meanwhile_takes_nothing() {
-        let dir = std::env::temp_dir().join(format!("lane-claim-race-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("runway-claim-race-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         git::run(&dir, &["init", "-q"], &[], None).unwrap();
         let repo = Repo::discover(&dir).unwrap();
         let failed = Failed { item: Item { id: "x".into(), ..Default::default() }, card: Default::default(), failed_at: now() };
         let commit = meta(&repo, &failed, None).unwrap();
-        repo.git(&["update-ref", "refs/lane/failed/x", &commit]).unwrap();
+        repo.git(&["update-ref", "refs/runway/failed/x", &commit]).unwrap();
         let seen = Snapshot::load(&repo).unwrap();
         cancel(&repo, "x").unwrap();
 
         assert!(claim_seen(&repo, &seen, "x", "me").is_err());
-        assert_eq!(repo.git(&["for-each-ref", "refs/lane"]).unwrap(), "");
+        assert_eq!(repo.git(&["for-each-ref", "refs/runway"]).unwrap(), "");
     }
 }

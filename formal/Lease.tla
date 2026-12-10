@@ -1,5 +1,5 @@
 ------------------------------- MODULE Lease -------------------------------
-\* Worktree leases: refs/lane/wt/<slot> and the task branch checked out there (src/wt.rs).
+\* Worktree leases: refs/runway/wt/<slot> and the task branch checked out there (src/wt.rs).
 \* Not modelled: uncommitted files, two agents that start the same task at once (git lets
 \* one of them create the branch), and a commit between busy and free, one step here.
 EXTENDS Naturals
@@ -12,13 +12,13 @@ CONSTANTS
     BusyGuard    \* a worktree is cleaned only when its branch has nothing the target lacks
 
 VARIABLES
-    lease,    \* refs/lane/wt/<slot>: the task, "none" for no ref
+    lease,    \* refs/runway/wt/<slot>: the task, "none" for no ref
     home,     \* the slot start gave the task, "none" before and "done" after
     look,     \* a start between its read and its write: the slot it saw free
     tip,      \* commits on the task branch
-    queued,   \* refs/lane/q/<task>: the head, 0 for no ref
+    queued,   \* refs/runway/q/<task>: the head, 0 for no ref
     landed,   \* commits of the task on the target
-    kept,     \* refs/lane/kept/<task>
+    kept,     \* refs/runway/kept/<task>
     cleanup,  \* the head a drain landed and has not cleaned up after, 0 for none
     lost      \* history: tasks with deleted commits that no ref holds
 

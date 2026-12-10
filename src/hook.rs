@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 pub const NAMES: [&str; 3] = ["pre-push", "pre-commit", "post-receive"];
-const MARK: &str = "# git-lane managed hook";
+const MARK: &str = "# git-runway managed hook";
 
 pub fn path(repo: &Repo, name: &str) -> Result<PathBuf> {
     let hooks = repo.git(&["rev-parse", "--path-format=absolute", "--git-path", "hooks"])?;
@@ -26,8 +26,8 @@ pub fn install(repo: &Repo) -> Result<Vec<Value>> {
         let path = path(repo, name)?;
         // git runs post-receive inside the git directory with GIT_DIR set to it.
         let call = match name {
-            "post-receive" => "(unset GIT_DIR; cd .. && git lane hook post-receive)".to_string(),
-            _ => format!("git lane hook {name} \"$@\""),
+            "post-receive" => "(unset GIT_DIR; cd .. && git runway hook post-receive)".to_string(),
+            _ => format!("git runway hook {name} \"$@\""),
         };
         if path.exists() && !installed(repo, name)? {
             report.push(json!({ "hook": name, "installed": false, "fix": format!("add to {}: {call} || exit 1", path.display()) }));
@@ -67,13 +67,13 @@ pub fn run(repo: &Repo, name: &str) -> Result<i32> {
         if git::current_branch(&repo.root)?.as_deref() != Some(target) {
             return Ok(0);
         }
-        eprintln!("git-lane: {target} only moves through the queue.");
-        eprintln!("  git lane start <task>, commit there, git lane submit --wait");
+        eprintln!("git-runway: {target} only moves through the queue.");
+        eprintln!("  git runway start <task>, commit there, git runway submit --wait");
         eprintln!("  bypass once: git commit --no-verify");
         return Ok(1);
     }
     // Without a push remote the queue never pushes, so pushing the target by hand is the only way.
-    if name != "pre-push" || config.push.is_none() || std::env::var_os("LANE_DRAIN").is_some() {
+    if name != "pre-push" || config.push.is_none() || std::env::var_os("RUNWAY_DRAIN").is_some() {
         return Ok(0);
     }
     let mut pushed = String::new();
@@ -82,8 +82,8 @@ pub fn run(repo: &Repo, name: &str) -> Result<i32> {
     if !pushed.lines().any(|line| line.split(' ').nth(2) == Some(&target_ref)) {
         return Ok(0);
     }
-    eprintln!("git-lane: {target} is pushed by the queue after its gates pass.");
-    eprintln!("  git lane submit --wait");
+    eprintln!("git-runway: {target} is pushed by the queue after its gates pass.");
+    eprintln!("  git runway submit --wait");
     eprintln!("  bypass once: git push --no-verify");
     Ok(1)
 }

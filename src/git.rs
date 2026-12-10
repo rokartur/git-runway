@@ -54,11 +54,11 @@ impl Repo {
         Ok(Repo { root: root.into(), common: common.into(), remote: OnceLock::new() })
     }
 
-    /// The runner this clone follows (`git config lane.remote <name>`): its queue is the
+    /// The runner this clone follows (`git config runway.remote <name>`): its queue is the
     /// one this clone's commands read and file requests with.
     pub fn remote(&self) -> Option<&str> {
         let read = || {
-            let out = run(&self.root, &["config", "--get", "lane.remote"], &[], None).ok()?;
+            let out = run(&self.root, &["config", "--get", "runway.remote"], &[], None).ok()?;
             out.ok().then(|| out.stdout.trim().to_string())
         };
         self.remote.get_or_init(read).as_deref()
@@ -68,8 +68,8 @@ impl Repo {
         self.common.parent().unwrap_or(&self.common).to_path_buf()
     }
 
-    pub fn lane_dir(&self) -> PathBuf {
-        self.common.join("lane")
+    pub fn runway_dir(&self) -> PathBuf {
+        self.common.join("runway")
     }
 
     pub fn git(&self, args: &[&str]) -> Result<String> {
@@ -138,10 +138,10 @@ pub fn tx(repo: &Repo, lines: &[String]) -> Result<bool> {
 
 /// For commits this tool writes itself: they must not need a configured user.
 pub const IDENT: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "git-lane"),
-    ("GIT_AUTHOR_EMAIL", "git-lane@localhost"),
-    ("GIT_COMMITTER_NAME", "git-lane"),
-    ("GIT_COMMITTER_EMAIL", "git-lane@localhost"),
+    ("GIT_AUTHOR_NAME", "git-runway"),
+    ("GIT_AUTHOR_EMAIL", "git-runway@localhost"),
+    ("GIT_COMMITTER_NAME", "git-runway"),
+    ("GIT_COMMITTER_EMAIL", "git-runway@localhost"),
 ];
 
 /// A commit whose message is `json`. With `pin`, the commit keeps that sha reachable.
