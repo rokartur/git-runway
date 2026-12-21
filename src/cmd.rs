@@ -8,7 +8,7 @@ use crate::state::{del, meta, now, put, same, Claim, Entry, Failed, Item, Lease,
 use crate::wt;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -291,12 +291,13 @@ fn blocked_on_failed(snap: &Snapshot, id: &str) -> Result<Option<String>> {
     let (queue, held) = queue_and_held(snap)?;
     let items: Vec<Item> = queue.into_iter().map(|entry| entry.value).collect();
     let plan = plan::plan(&items, &held, usize::MAX, None);
+    let blockers: HashMap<_, _> = plan.blocked.iter().map(|(id, on)| (id.as_str(), on.as_str())).collect();
     let mut waiting = id;
-    while let Some((_, on)) = plan.blocked.iter().find(|(item, _)| item == waiting) {
-        if held.contains(on) {
-            return Ok(Some(on.clone()));
-        }
+    while let Some(&on) = blockers.get(waiting) {
         waiting = on;
+    }
+    if held.iter().any(|failed| failed == waiting) {
+        return Ok(Some(waiting.to_owned()));
     }
     Ok(None)
 }
@@ -361,9 +362,9 @@ fn read_status(repo: &Repo, id: Option<String>, details: bool) -> Result<Value> 
     let (queue, held) = queue_and_held(&snap)?;
     let items: Vec<Item> = queue.into_iter().map(|entry| entry.value).collect();
     let plan = plan::plan(&items, &held, usize::MAX, config.urgent_window_secs);
-    let item = |id: &String| items.iter().find(|item| &item.id == id).expect("planned item is queued");
+    let by_id: HashMap<_, _> = items.iter().map(|item| (&item.id, item)).collect();
     let row = |id: &String, state: &str, on: Option<&String>| {
-        let item = item(id);
+        let item = by_id[id];
         let mut row = json!({
             "id": id, "state": state, "after": item.after, "blocked_on": on,
             "by": item.by, "priority": item.priority, "age_s": now().saturating_sub(item.submitted_at),
@@ -405,17 +406,17 @@ fn read_status(repo: &Repo, id: Option<String>, details: bool) -> Result<Value> 
     if paused.is_some() {
         next.push("git runway resume".into());
     }
+    let mut states: HashMap<_, _> = held.iter().map(|id| (id, "failed")).collect();
+    states.extend(plan.batch.iter().map(|id| (id, "queued")));
+    states.extend(plan.blocked.iter().map(|(id, _)| (id, "blocked")));
+    states.extend(plan.cycles.iter().map(|id| (id, "cycle")));
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
     let worktrees: Vec<Value> = leases
         .iter()
         .map(|lease| {
             let task = &lease.value.task;
             // "working" with a large age is a task nobody submitted: `git runway start <task>` takes it over.
-            let state = match (rows.iter().find(|row| row["id"] == **task), held.contains(task)) {
-                (Some(row), _) => row["state"].as_str().unwrap_or_default(),
-                (None, true) => "failed",
-                (None, false) => "working",
-            };
+            let state = states.get(task).copied().unwrap_or("working");
             json!({
                 "task": task,
                 "state": state,

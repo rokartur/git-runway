@@ -1,4 +1,6 @@
 use crate::state::{Item, Priority};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
@@ -20,30 +22,59 @@ pub fn plan(queue: &[Item], held: &[String], max: usize, urgent_window_secs: Opt
         (normal && urgent_window_secs.is_none(), u128::from(item.submitted_at) + u128::from(delay), item.submitted_at)
     };
     order.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.id.cmp(&b.id)));
-    let waits = |dep: &String| held.contains(dep) || queue.iter().any(|i| &i.id == dep);
-
     let mut plan = Plan::default();
-    while plan.batch.len() < max {
-        let ready = order.iter().find(|item| {
-            !plan.batch.contains(&item.id)
-                && item.after.iter().all(|dep| plan.batch.contains(dep) || !waits(dep))
-        });
-        let Some(item) = ready else { break };
-        plan.batch.push(item.id.clone());
-    }
-    if plan.batch.len() == max {
+    if order.iter().all(|item| item.after.is_empty()) {
+        plan.batch = order.iter().take(max).map(|item| item.id.clone()).collect();
         return plan;
     }
 
-    for item in order {
-        if plan.batch.contains(&item.id) {
+    // Indices are in priority order. When a parent lands in the plan, only
+    // its children can become ready. A failed parent never releases its edge.
+    let index: HashMap<_, _> = order.iter().enumerate().map(|(i, item)| (&item.id, i)).collect();
+    let held: HashSet<_> = held.iter().collect();
+    let mut children = vec![vec![]; order.len()];
+    let mut remaining = vec![0usize; order.len()];
+    let mut ready = BinaryHeap::new();
+    for (i, item) in order.iter().enumerate() {
+        for dep in &item.after {
+            if let Some(&parent) = index.get(dep) {
+                children[parent].push(i);
+            } else if !held.contains(dep) {
+                continue;
+            }
+            remaining[i] += 1;
+        }
+        if remaining[i] == 0 {
+            ready.push(Reverse(i));
+        }
+    }
+    while plan.batch.len() < max {
+        let Some(Reverse(i)) = ready.pop() else { break };
+        plan.batch.push(order[i].id.clone());
+        for &child in &children[i] {
+            remaining[child] -= 1;
+            if remaining[child] == 0 {
+                ready.push(Reverse(child));
+            }
+        }
+    }
+    if plan.batch.len() == max || plan.batch.len() == order.len() {
+        return plan;
+    }
+
+    let cycles = cycle_members(&children, &remaining, &order, &index);
+    for (i, item) in order.iter().enumerate() {
+        if remaining[i] == 0 {
             continue;
         }
-        if in_cycle(queue, item) {
+        if cycles[i] {
             plan.cycles.push(item.id.clone());
             continue;
         }
-        let on = item.after.iter().find(|dep| held.contains(*dep)).or(item.after.iter().find(|dep| waits(dep)));
+        // A parent already in the batch cannot be the reason this item waits.
+        let on = item.after.iter().find(|dep| held.contains(*dep)).or_else(|| {
+            item.after.iter().find(|dep| index.get(*dep).is_some_and(|&j| remaining[j] > 0))
+        });
         if let Some(on) = on {
             plan.blocked.push((item.id.clone(), on.clone()));
         }
@@ -51,22 +82,57 @@ pub fn plan(queue: &[Item], held: &[String], max: usize, urgent_window_secs: Opt
     plan
 }
 
-fn in_cycle(queue: &[Item], start: &Item) -> bool {
-    let mut stack: Vec<&str> = start.after.iter().map(String::as_str).collect();
-    let mut seen: Vec<&str> = vec![];
-    while let Some(dep) = stack.pop() {
-        if dep == start.id {
-            return true;
-        }
-        if seen.contains(&dep) {
+/// Kosaraju's two passes distinguish a cycle from tasks waiting on it.
+/// Both walks use explicit stacks so deeply stacked branches cannot overflow.
+fn cycle_members(children: &[Vec<usize>], remaining: &[usize], order: &[&Item], index: &HashMap<&String, usize>) -> Vec<bool> {
+    let mut seen = vec![false; order.len()];
+    let mut finished = Vec::new();
+    let mut stack = Vec::new();
+    for root in 0..order.len() {
+        if remaining[root] == 0 || seen[root] {
             continue;
         }
-        seen.push(dep);
-        if let Some(item) = queue.iter().find(|i| i.id == dep) {
-            stack.extend(item.after.iter().map(String::as_str));
+        stack.push((root, false));
+        while let Some((i, exiting)) = stack.pop() {
+            if exiting {
+                finished.push(i);
+            } else if !seen[i] {
+                seen[i] = true;
+                stack.push((i, true));
+                stack.extend(children[i].iter().map(|&child| (child, false)));
+            }
         }
     }
-    false
+
+    let mut cycles = vec![false; order.len()];
+    let mut component = Vec::new();
+    for root in finished.into_iter().rev() {
+        if !seen[root] {
+            continue;
+        }
+        seen[root] = false;
+        component.clear();
+        component.push(root);
+        let mut cursor = 0;
+        while cursor < component.len() {
+            let i = component[cursor];
+            cursor += 1;
+            for dep in &order[i].after {
+                if let Some(&parent) = index.get(dep) {
+                    if seen[parent] {
+                        seen[parent] = false;
+                        component.push(parent);
+                    }
+                }
+            }
+        }
+        if component.len() > 1 || children[root].contains(&root) {
+            for &i in &component {
+                cycles[i] = true;
+            }
+        }
+    }
+    cycles
 }
 
 #[cfg(test)]
@@ -133,6 +199,41 @@ mod tests {
     fn a_landed_or_unknown_dependency_does_not_block() {
         let queue = [item("child", 1, &["landed-long-ago"])];
         assert_eq!(plan(&queue, &[], 8, None).batch, ["child"]);
+    }
+
+    #[test]
+    fn reports_the_unresolved_parent_even_when_a_ready_parent_comes_first() {
+        let queue = [item("ready", 1, &[]), item("waiting", 2, &["broken"]), item("merge", 3, &["ready", "waiting"])];
+        let result = plan(&queue, &["broken".into()], 8, None);
+        assert_eq!(result.batch, ["ready"]);
+        assert_eq!(result.blocked, [("waiting".into(), "broken".into()), ("merge".into(), "waiting".into())]);
+    }
+
+    #[test]
+    fn separates_cycles_from_their_descendants_and_failed_dependencies() {
+        let queue = [
+            item("child", 0, &["b", "self"]),
+            item("a", 1, &["b", "failed"]),
+            item("b", 2, &["a"]),
+            item("self", 3, &["self"]),
+            item("free", 4, &[]),
+        ];
+        let result = plan(&queue, &["failed".into()], 8, None);
+        assert_eq!(result.batch, ["free"]);
+        assert_eq!(result.cycles, ["a", "b", "self"]);
+        assert_eq!(result.blocked, [("child".into(), "b".into())]);
+    }
+
+    #[test]
+    fn handles_deep_stacks_without_recursion() {
+        let mut queue = vec![item("0", 0, &["failed"])];
+        for i in 1..10_000 {
+            queue.push(item(&i.to_string(), i, &[&(i - 1).to_string()]));
+        }
+        let result = plan(&queue, &["failed".into()], usize::MAX, None);
+        assert_eq!(result.blocked.len(), queue.len());
+        assert!(result.cycles.is_empty());
+        assert_eq!(plan(&queue, &[], usize::MAX, None).batch.len(), queue.len());
     }
 
     #[test]
