@@ -36,12 +36,15 @@ enum Cmd {
         /// Stack on this branch instead of the target.
         #[arg(long)]
         from: Option<String>,
+        /// Describe the task in status and top when creating the worktree.
+        #[arg(long)]
+        goal: Option<String>,
     },
     /// Rebase this branch onto its stack parent, or onto the target. Only its own commits move.
     Sync,
     /// Queue the current branch. The queue verifies and lands it in the background.
     Submit {
-        /// Land before normal items.
+        /// Prioritize this item within the configured urgent window (unlimited by default).
         #[arg(long)]
         urgent: bool,
         /// Block until it lands (exit 0) or cannot land (exit 1, with the failure card).
@@ -123,7 +126,7 @@ fn run(command: Cmd) -> Result<i32> {
     let reports_outcome = matches!(command, Cmd::Wait { .. } | Cmd::Submit { wait: true, .. } | Cmd::Doctor | Cmd::Sync);
     let reply = match command {
         Cmd::Init => cmd::init(&repo)?,
-        Cmd::Start { task, from } => cmd::start(&repo, &task, from.as_deref())?,
+        Cmd::Start { task, from, goal } => cmd::start(&repo, &task, from.as_deref(), goal.as_deref())?,
         Cmd::Sync => cmd::sync(&repo)?,
         Cmd::Submit { urgent, wait } => cmd::submit(&repo, urgent, wait)?,
         Cmd::Wait { id } => cmd::wait_for(&repo, id)?,

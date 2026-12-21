@@ -95,6 +95,10 @@ git runway submit --wait          # {"id":"fix-login","state":"landed",...}
   top of, and the fix.
 - Replies carry `next`: the commands that make sense now.
 - No rebase before submit: the queue replays the commits onto `main` in the object store.
+- Give a task a goal with `RUNWAY_AGENT=alice git runway start login --goal "Fix login on mobile"`.
+  Both `git runway status` (under `worktrees`) and `git runway top` show who started it and why,
+  even before submission. Starting the same task again keeps the original owner and goal.
+  MCP clients can pass `goal` to `runway_start`.
 - A stack: `git runway start <task> --from <parent>`. A branch that contains another queued
   branch waits for it, lands only its own commits, and survives an amend of its parent.
   `git runway sync` moves those commits onto the parent's new head, or onto `main`.
@@ -114,7 +118,7 @@ git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 | command | does |
 | --- | --- |
 | `init` | starter config, hooks |
-| `start <task> [--from <branch>]` | worktree on a new branch, from the pool when one is free; `--from` stacks it on a branch |
+| `start <task> [--from <branch>] [--goal <text>]` | worktree on a new branch, from the pool when one is free; `--from` stacks it on a branch |
 | `sync` | rebase this branch's own commits onto its stack parent, or onto the target |
 | `submit [--urgent] [--wait]` | queue the current branch; the drain starts by itself |
 | `wait [id]` | block until the verdict |
@@ -129,7 +133,7 @@ git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 | `drain` | run the queue in the foreground |
 | `stats` | landed, failed, gate runs, queue overhead |
 | `doctor` | git version, config, hooks, remote |
-| `top` | the queue for a person: live, with keys to claim, retry, fix, cancel and pause |
+| `top` | live queue, failures and active worktrees. Select a row with j/k to see details |
 | `guide`, `mcp` | agent guide, MCP server |
 | `uninstall` | remove the hooks that `init` wrote; config, refs and worktrees stay |
 
@@ -158,6 +162,7 @@ cannot change which commands the queue runs. An unknown key is an error.
 target = "main"
 push = "origin"      # push each verified batch; also follows what lands on the remote
 batch = 8            # most items verified together
+# urgent_window_secs = 300  # optional head start for urgent items
 jobs = 4             # worktrees used at once to find a failing item
 worktrees = ".agents/worktrees"  # where the task worktrees are; default .worktrees
 worktree_cmd = "coworktree"      # git subcommand whose `add` makes a task worktree; default worktree
@@ -177,6 +182,12 @@ retries = 2                     # run again, only for a failure listed in the ne
 retry_exit = [75]               # exit codes that mean "not this change"
 retry_output = ["connection reset"]
 ```
+
+**Priority.** By default, ready `--urgent` items go first. Set `urgent_window_secs = 300`
+to let them pass ordinary items submitted less than five minutes earlier. At exactly five
+minutes the older item goes first. Zero gives both priorities the same order by submission
+time, with branch name breaking ties. Dependencies always take precedence. The window uses
+submission times, so restarting the queue leaves the order intact.
 
 **Task worktrees** are made by `git <worktree_cmd> add --detach --force <path> <commit>`
 in `worktrees`, a path below the main checkout. The worktrees a gate runs in are always
@@ -243,8 +254,8 @@ refs/runway/green         last target sha that passed the gates
 refs/runway/log           event chain, one commit per batch
 ```
 
-A drain cycle: read all refs in one `for-each-ref`, plan a batch (urgent first, then
-oldest, a stack's parent before its child), replay each item's own commits onto the previous
+A drain cycle: read all refs in one `for-each-ref`, plan a batch (priority and submission
+time, a stack's parent before its child), replay each item's own commits onto the previous
 one with `git merge-tree`, and run the gates on the last tip. If they pass, land. If they
 fail, search for the first failing prefix, land the prefixes that passed, and move the
 culprit to `failed`. An item whose commits are already on the target by patch id is

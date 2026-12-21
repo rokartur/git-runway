@@ -51,6 +51,8 @@ pub struct Claim {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Lease {
+    #[serde(default)]
+    pub goal: Option<String>,
     pub task: String,
     pub by: String,
     pub at: u64,

@@ -290,7 +290,7 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
 fn blocked_on_failed(snap: &Snapshot, id: &str) -> Result<Option<String>> {
     let (queue, held) = queue_and_held(snap)?;
     let items: Vec<Item> = queue.into_iter().map(|entry| entry.value).collect();
-    let plan = plan::plan(&items, &held, usize::MAX);
+    let plan = plan::plan(&items, &held, usize::MAX, None);
     let mut waiting = id;
     while let Some((_, on)) = plan.blocked.iter().find(|(item, _)| item == waiting) {
         if held.contains(on) {
@@ -338,6 +338,15 @@ fn failed_reply(snap: &Snapshot, failed: &Failed) -> Result<Value> {
 }
 
 pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
+    read_status(repo, id, false)
+}
+
+/// Keep details in the same snapshot so moving the cursor needs no Git calls.
+pub fn dashboard(repo: &Repo) -> Result<Value> {
+    read_status(repo, None, true)
+}
+
+fn read_status(repo: &Repo, id: Option<String>, details: bool) -> Result<Value> {
     let config = config::load(repo)?;
     mirror(repo, &config)?;
     let snap = Snapshot::load(repo)?;
@@ -351,11 +360,18 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
 
     let (queue, held) = queue_and_held(&snap)?;
     let items: Vec<Item> = queue.into_iter().map(|entry| entry.value).collect();
-    let plan = plan::plan(&items, &held, usize::MAX);
+    let plan = plan::plan(&items, &held, usize::MAX, config.urgent_window_secs);
     let item = |id: &String| items.iter().find(|item| &item.id == id).expect("planned item is queued");
     let row = |id: &String, state: &str, on: Option<&String>| {
         let item = item(id);
-        json!({ "id": id, "state": state, "after": item.after, "blocked_on": on, "by": item.by, "age_s": now().saturating_sub(item.submitted_at) })
+        let mut row = json!({
+            "id": id, "state": state, "after": item.after, "blocked_on": on,
+            "by": item.by, "priority": item.priority, "age_s": now().saturating_sub(item.submitted_at),
+        });
+        if details {
+            row["head"] = json!(item.head);
+        }
+        row
     };
     let mut rows: Vec<Value> = plan.batch.iter().map(|id| row(id, "queued", None)).collect();
     rows.extend(plan.blocked.iter().map(|(id, on)| row(id, "blocked", Some(on))));
@@ -369,14 +385,19 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
         if claimed_by.is_none() {
             next.push(format!("git runway claim {}", entry.name));
         }
-        failures.push(json!({
+        let mut failure = json!({
             "id": entry.name,
             "reason": entry.value.card.reason,
             "summary": entry.value.card.summary,
             "claimed_by": claimed_by,
             "attempt": entry.value.item.attempt,
             "age_s": now().saturating_sub(entry.value.failed_at),
-        }));
+        });
+        if details {
+            failure["card"] = json!(entry.value.card);
+            failure["state"] = json!("failed");
+        }
+        failures.push(failure);
     }
     let paused = snap.get::<Pause>("paused")?.map(|pause| pause.value.reason);
     // The pid in a runner's lock means nothing on this machine: there the lock itself counts.
@@ -399,6 +420,7 @@ pub fn status(repo: &Repo, id: Option<String>) -> Result<Value> {
                 "task": task,
                 "state": state,
                 "from": lease.value.from,
+                "goal": lease.value.goal,
                 "by": lease.value.by,
                 "age_s": now().saturating_sub(lease.value.at),
                 "worktree": wt::slot_path(repo, &config, &lease.name),
@@ -609,10 +631,10 @@ pub fn resume(repo: &Repo) -> Result<Value> {
     Ok(json!({ "paused": null }))
 }
 
-pub fn start(repo: &Repo, task: &str, from: Option<&str>) -> Result<Value> {
+pub fn start(repo: &Repo, task: &str, from: Option<&str>, goal: Option<&str>) -> Result<Value> {
     let config = config::load(repo)?;
     mirror(repo, &config)?;
-    wt::start(repo, &config, task, &agent(repo), from)
+    wt::start(repo, &config, task, &agent(repo), from, goal)
 }
 
 pub fn sync(repo: &Repo) -> Result<Value> {

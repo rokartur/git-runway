@@ -8,22 +8,21 @@ use ratatui::widgets::{Block, List, ListState, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use serde_json::Value;
 use std::io::IsTerminal;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const KEYS: &str = "j/k move  c claim  r retry  f fixer  x cancel  p pause/resume  q quit";
 
 #[derive(Default)]
 struct View {
     status: Value,
-    /// `status <id>` of the selected row.
-    detail: Value,
     selected: usize,
     message: String,
     /// The item `x` was pressed on: the next key decides.
     confirm_cancel: Option<String>,
 }
 
-struct Row {
+struct Row<'a> {
+    detail: &'a Value,
     id: String,
     failed: bool,
     text: String,
@@ -53,10 +52,14 @@ pub fn top(repo: &Repo) -> Result<()> {
 
 fn run(repo: &Repo, terminal: &mut DefaultTerminal) -> Result<()> {
     let mut view = View::default();
+    let mut next = Instant::now();
     loop {
-        refresh(repo, &mut view)?;
+        if Instant::now() >= next {
+            refresh(repo, &mut view)?;
+            next = Instant::now() + Duration::from_secs(1);
+        }
         terminal.draw(|frame| draw(frame, &view))?;
-        if !event::poll(Duration::from_secs(1))? {
+        if !event::poll(next.saturating_duration_since(Instant::now()))? {
             continue;
         }
         let Event::Key(key) = event::read()? else { continue };
@@ -66,23 +69,21 @@ fn run(repo: &Repo, terminal: &mut DefaultTerminal) -> Result<()> {
         view.message = match on_key(&mut view, key) {
             None => continue,
             Some(Request::Quit) => return Ok(()),
-            Some(request) => act(repo, request).unwrap_or_else(|error| format!("{error:#}")),
+            Some(request) => {
+                next = Instant::now();
+                act(repo, request).unwrap_or_else(|error| format!("{error:#}"))
+            }
         };
     }
 }
 
 fn refresh(repo: &Repo, view: &mut View) -> Result<()> {
     let before = rows(&view.status).into_iter().nth(view.selected).map(|row| row.id);
-    view.status = cmd::status(repo, None)?;
+    view.status = cmd::dashboard(repo)?;
     let rows = rows(&view.status);
     // The list moves under the cursor as items land: stay on the same item, not the same line.
     let same_item = rows.iter().position(|row| Some(&row.id) == before.as_ref());
     view.selected = same_item.unwrap_or(view.selected).min(rows.len().saturating_sub(1));
-    view.detail = match rows.get(view.selected) {
-        // It may have landed between the two reads: the next refresh drops the row.
-        Some(row) => cmd::status(repo, Some(row.id.clone())).unwrap_or_default(),
-        None => Value::Null,
-    };
     Ok(())
 }
 
@@ -132,7 +133,7 @@ fn on_key(view: &mut View, key: KeyEvent) -> Option<Request> {
         KeyCode::Char('r') => failed.map(Request::Retry),
         KeyCode::Char('f') => failed.map(Request::Fix),
         KeyCode::Char('x') => {
-            view.confirm_cancel = selected.map(|row| row.id.clone());
+            view.confirm_cancel = selected.filter(|row| row.detail["state"] != "working").map(|row| row.id.clone());
             None
         }
         KeyCode::Char('p') if view.status["paused"].is_null() => Some(Request::Pause),
@@ -163,7 +164,8 @@ fn draw(frame: &mut Frame, view: &View) {
     let mut cursor = ListState::default().with_selected((!rows.is_empty()).then_some(view.selected));
     frame.render_stateful_widget(list, items, &mut cursor);
 
-    let card = Paragraph::new(detail_lines(&view.detail).join("\n")).wrap(Wrap { trim: false });
+    let selected = rows.get(view.selected).map_or(&Value::Null, |row| row.detail);
+    let card = Paragraph::new(detail_lines(selected, status).join("\n")).wrap(Wrap { trim: false });
     frame.render_widget(card.block(Block::bordered().title("Selected")), detail);
     frame.render_widget(Paragraph::new(recent_lines(status).join("\n")).block(Block::bordered().title("Recent")), recent);
 
@@ -174,36 +176,49 @@ fn draw(frame: &mut Frame, view: &View) {
     frame.render_widget(Paragraph::new(format!("{KEYS}\n{prompt}")), footer);
 }
 
-/// The selectable rows: the queue in landing order, then the failures.
-fn rows(status: &Value) -> Vec<Row> {
+/// The selectable rows: the queue in landing order, then failures and unsubmitted tasks.
+fn rows(status: &Value) -> Vec<Row<'_>> {
     let mut rows = vec![];
     for row in status["queue"].as_array().into_iter().flatten() {
         let on = row["blocked_on"].as_str().map(|on| format!(" on {on}")).unwrap_or_default();
-        let line = format!("{}  {}{on}  {}s  {}", text(&row["id"]), text(&row["state"]), row["age_s"], text(&row["by"]));
-        rows.push(Row { id: text(&row["id"]), failed: false, text: line });
+        let priority = if row["priority"] == "high" { "  urgent" } else { "" };
+        let line = format!("{}{priority}  {}{on}  {}s  {}", text(&row["id"]), text(&row["state"]), row["age_s"], text(&row["by"]));
+        rows.push(Row { detail: row, id: text(&row["id"]), failed: false, text: line });
     }
     for row in status["failed"].as_array().into_iter().flatten() {
         let owner = row["claimed_by"].as_str().map(|by| format!("  claimed by {by}")).unwrap_or_default();
         let line = format!("{}  failed: {}{owner}", text(&row["id"]), text(&row["reason"]));
-        rows.push(Row { id: text(&row["id"]), failed: true, text: line });
+        rows.push(Row { detail: row, id: text(&row["id"]), failed: true, text: line });
+    }
+    for row in status["worktrees"].as_array().into_iter().flatten().filter(|row| row["state"] == "working") {
+        let id = text(&row["task"]);
+        let line = format!("{id}  working  {}s  {}", row["age_s"], text(&row["by"]));
+        rows.push(Row { detail: row, id, failed: false, text: line });
     }
     rows
 }
 
-fn detail_lines(detail: &Value) -> Vec<String> {
+fn detail_lines(detail: &Value, status: &Value) -> Vec<String> {
     if detail.is_null() {
         return vec!["nothing queued, nothing failed".into()];
     }
-    let (card, item) = (&detail["card"], &detail["item"]);
-    let mut lines = vec![format!("{}  {}", text(&detail["id"]), text(&detail["state"]))];
+    let card = &detail["card"];
+    let id = detail.get("id").unwrap_or(&detail["task"]);
+    let lease = status["worktrees"].as_array().into_iter().flatten().find(|row| &row["task"] == id).unwrap_or(&Value::Null);
+    let mut lines = vec![format!("{}  {}", text(id), text(&detail["state"]))];
+    let submitter = if detail["by"] == lease["by"] { &Value::Null } else { &detail["by"] };
     let fields = [
         ("summary", &card["summary"]),
         ("fix", &card["fix"]),
         ("log", &card["log"]),
         ("claimed by", &detail["claimed_by"]),
         ("blocked on", &detail["blocked_on"]),
-        ("head", &item["head"]),
-        ("by", &item["by"]),
+        ("head", &detail["head"]),
+        ("submitted by", submitter),
+        ("goal", &lease["goal"]),
+        ("owner", &lease["by"]),
+        ("from", &lease["from"]),
+        ("worktree", &lease["worktree"]),
     ];
     for (label, value) in fields {
         if let Some(value) = value.as_str() {
@@ -246,13 +261,10 @@ mod tests {
                 "paused": "main is red",
                 "draining": false,
                 "queue": [{ "id": "child", "state": "blocked", "blocked_on": "parent", "by": "a1", "age_s": 7 }],
-                "failed": [{ "id": "parent", "reason": "gate_failed", "summary": "gate `test` exited with code 1", "claimed_by": "a2" }],
+                "failed": [{ "id": "parent", "state": "failed", "reason": "gate_failed", "claimed_by": "a2",
+                    "card": { "summary": "gate `test` exited with code 1", "fix": "commit a fix", "tail": "line one\n\u{1b}[31mBROKEN is present" }
+                }],
                 "recent": [{ "landed": ["x", "y"], "failed": "parent", "reason": "gate:test", "runs": 3 }],
-            }),
-            detail: json!({
-                "id": "parent",
-                "state": "failed",
-                "card": { "summary": "gate `test` exited with code 1", "fix": "commit a fix", "tail": "line one\n\u{1b}[31mBROKEN is present" },
             }),
             selected: 1,
             ..Default::default()
@@ -287,6 +299,27 @@ mod tests {
             assert!(screen.contains(expected), "missing {expected:?} in:\n{screen}");
         }
         assert!(!screen.contains('\u{1b}'), "an escape code from gate output reached the terminal");
+    }
+
+    #[test]
+    fn working_tasks_are_visible_once_and_have_no_queue_actions() {
+        let mut view = view();
+        view.status["worktrees"] = json!([
+            { "task": "parent", "state": "failed", "goal": "Update API" },
+            { "task": "draft", "state": "working", "age_s": 9, "by": "alice", "goal": "Fix login",
+              "from": "parent", "worktree": "/repo/slot-2" }
+        ]);
+        assert_eq!(rows(&view.status).len(), 3);
+        assert!(screen(&view).contains("goal: Update API"));
+        press(&mut view, 'j');
+        let shown = screen(&view);
+        for expected in ["> draft  working  9s  alice", "goal: Fix login", "from: parent", "worktree: /repo/slot-2"] {
+            assert!(shown.contains(expected), "{shown}");
+        }
+        for key in ['c', 'r', 'f', 'x', 'y'] {
+            assert_eq!(press(&mut view, key), None);
+        }
+        assert!(view.confirm_cancel.is_none());
     }
 
     #[test]

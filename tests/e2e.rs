@@ -762,6 +762,7 @@ fn mcp_serves_the_same_commands() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"runway_status","arguments":{}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"runway_claim","arguments":{"id":"nope"}}}"#,
         r#"{"jsonrpc":"2.0","id":5,"method":"no/such"}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"runway_start","arguments":{"task":"login","goal":"Fix login"}}}"#,
     ];
     let mut server = Command::new(BIN)
         .arg("mcp")
@@ -775,11 +776,51 @@ fn mcp_serves_the_same_commands() {
     let out = server.wait_with_output().unwrap();
     let replies: Vec<Value> = String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
 
-    assert_eq!(replies.len(), 5, "a notification must get no reply");
+    assert_eq!(replies.len(), 6, "a notification must get no reply");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 10);
     let status: Value = serde_json::from_str(replies[2]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!((status["target"].as_str(), replies[2]["result"]["isError"].as_bool()), (Some("main"), Some(false)));
     assert_eq!(replies[3]["result"]["isError"], true);
     assert_eq!(replies[4]["error"]["code"], -32601);
+    let started: Value = serde_json::from_str(replies[5]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(started["goal"], "Fix login");
+}
+
+#[test]
+fn task_goal_and_owner_survive_reopening_and_sync_but_not_slot_reuse() {
+    let lab = lab("goal", GATE);
+    let goal = "Fix login on mobile";
+    let (code, first) = runway_as(&lab.root, "alice", &["start", "login", "--goal", goal]);
+    assert_eq!(code, 0, "{first}");
+    let wt = Path::new(first["worktree"].as_str().unwrap());
+    let (_, reopened) = runway_as(&lab.root, "bob", &["start", "login", "--goal", "other"]);
+    assert_eq!(reopened["created"], false);
+    assert_eq!(reopened["goal"], goal);
+    assert_eq!(reopened["by"], "alice");
+    assert_eq!(runway(wt, &["sync"]).0, 0);
+    let status = runway(&lab.root, &["status"]).1;
+    assert_eq!(status["worktrees"][0]["goal"], goal);
+    assert_eq!(status["worktrees"][0]["by"], "alice");
+    assert_eq!(runway(&lab.root, &["release", "login"]).0, 0);
+    let (_, next) = runway(&lab.root, &["start", "next"]);
+    assert_eq!(next["worktree"], first["worktree"]);
+    assert!(next["goal"].is_null());
+}
+
+#[test]
+fn status_and_drain_agree_when_urgent_overtaking_is_disabled() {
+    let lab = lab("urgent-window", &format!("batch = 1\nurgent_window_secs = 0\n{GATE}"));
+    assert_eq!(runway(&lab.root, &["pause"]).0, 0);
+    let first = task(&lab, "a", "ordinary", "a");
+    let second = task(&lab, "b", "urgent", "b");
+    assert_eq!(runway(&first, &["submit"]).0, 0);
+    assert_eq!(runway(&second, &["submit", "--urgent"]).0, 0);
+    let status = runway(&lab.root, &["status"]).1;
+    assert_eq!(status["queue"][0]["id"], "a");
+    assert_eq!(status["queue"][1]["priority"], "high");
+    assert_eq!(runway(&lab.root, &["resume"]).0, 0);
+    assert_eq!(runway(&lab.root, &["wait", "b"]).0, 0);
+    idle(&lab);
+    assert_eq!(git(&lab.root, &["log", "-2", "--format=%s", "main"]), "add urgent\nadd ordinary");
 }

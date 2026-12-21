@@ -58,7 +58,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
     let flag = |key: &str, default: bool| args[key].as_bool().unwrap_or(default);
     match name {
         "runway_status" => cmd::status(&repo, text("id")),
-        "runway_start" => cmd::start(&repo, &need("task")?, text("from").as_deref()),
+        "runway_start" => cmd::start(&repo, &need("task")?, text("from").as_deref(), text("goal").as_deref()),
         "runway_sync" => cmd::sync(&repo),
         "runway_submit" => cmd::submit(&repo, flag("urgent", false), flag("wait", true)),
         "runway_wait" => cmd::wait_for(&repo, text("id")),
@@ -87,7 +87,10 @@ fn tools() -> Vec<Value> {
         tool(
             "runway_start",
             "Get a worktree on a new branch for a task. Do all edits and commits there.",
-            json!({ "task": task, "cwd": cwd, "from": { "type": "string", "description": "Stack on this branch instead of the target." } }),
+            json!({
+                "task": task, "cwd": cwd,
+                "goal": { "type": "string", "description": "Task goal shown in status and top on creation." },
+                "from": { "type": "string", "description": "Stack on this branch instead of the target." } }),
             &["task"],
         ),
         tool(
@@ -99,7 +102,7 @@ fn tools() -> Vec<Value> {
         tool(
             "runway_submit",
             "Queue the branch checked out in cwd and wait for the verdict: landed, or failed with a failure card.",
-            json!({ "cwd": cwd, "urgent": flag("Land before normal items."), "wait": flag("Default true. False returns at once.") }),
+            json!({ "cwd": cwd, "urgent": flag("Prioritize this item within the configured urgent window (unlimited by default)."), "wait": flag("Default true. False returns at once.") }),
             &["cwd"],
         ),
         tool(

@@ -12,11 +12,11 @@ pub fn slot_path(repo: &Repo, config: &Config, slot: &str) -> PathBuf {
 /// A worktree on a new branch `task` cut from the target, or from the branch `from` to stack
 /// on it. Reuses a free slot, so ignored build caches stay warm. Running it again for the
 /// same task returns the same worktree.
-pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&str>) -> Result<Value> {
+pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&str>, goal: Option<&str>) -> Result<Value> {
     let snap = Snapshot::load(repo)?;
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
     if let Some(lease) = leases.iter().find(|lease| lease.value.task == task) {
-        return Ok(started(repo, config, &lease.name, task, false));
+        return Ok(started(repo, config, &lease.name, &lease.value, false));
     }
     if !repo.try_git(&["check-ref-format", "--branch", task])?.ok() {
         bail!("{task:?} is not a valid branch name");
@@ -26,14 +26,21 @@ pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&s
     }
     let parent = from.unwrap_or(&config.target);
     let Some(base) = branch_tip(repo, parent)? else { bail!("no branch {parent} to start from") };
-    let lease = Lease { task: task.to_string(), by: by.to_string(), at: now(), from: from.map(String::from), base: base.clone() };
-    let lease = meta(repo, &lease, None)?;
+    let lease = Lease {
+        task: task.to_string(),
+        goal: goal.map(String::from),
+        by: by.to_string(),
+        at: now(),
+        from: from.map(String::from),
+        base: base.clone(),
+    };
+    let sha = meta(repo, &lease, None)?;
     let mut number = 0;
     let slot = loop {
         number += 1;
         let slot = format!("slot-{number}");
         let taken = leases.iter().any(|lease| lease.name == slot);
-        if !taken && git::tx(repo, &[put(&format!("wt/{slot}"), &lease, None)])? {
+        if !taken && git::tx(repo, &[put(&format!("wt/{slot}"), &sha, None)])? {
             break slot;
         }
     };
@@ -43,7 +50,7 @@ pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&s
         repo.git(&["update-ref", "-d", &format!("{}wt/{slot}", crate::state::NS)])?;
     }
     prepared?;
-    Ok(started(repo, config, &slot, task, true))
+    Ok(started(repo, config, &slot, &lease, true))
 }
 
 fn prepare(repo: &Repo, config: &Config, base: &str, slot: &str, task: &str) -> Result<()> {
@@ -107,11 +114,14 @@ pub fn sync(repo: &Repo, target: &str) -> Result<Value> {
     Ok(json!({ "state": "synced", "branch": branch, "onto": onto.0, "head": repo.git(&["rev-parse", "HEAD"])? }))
 }
 
-fn started(repo: &Repo, config: &Config, slot: &str, task: &str, created: bool) -> Value {
+fn started(repo: &Repo, config: &Config, slot: &str, lease: &Lease, created: bool) -> Value {
+    let task = &lease.task;
     let path = slot_path(repo, config, slot);
     json!({
         "task": task,
         "branch": task,
+        "by": lease.by,
+        "goal": lease.goal,
         "worktree": path,
         "created": created,
         "next": [format!("cd {}", path.display()), "git commit ...", "git runway submit --wait"],

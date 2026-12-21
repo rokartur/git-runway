@@ -96,7 +96,7 @@ fn has_work(repo: &Repo, config: &Config) -> Result<bool> {
     }
     let (queue, held) = queue_and_held(&snap)?;
     let items: Vec<Item> = queue.into_iter().map(|entry| entry.value).collect();
-    let plan = plan::plan(&items, &held, config.batch);
+    let plan = plan::plan(&items, &held, config.batch, config.urgent_window_secs);
     Ok(!plan.batch.is_empty() || !plan.cycles.is_empty())
 }
 
@@ -139,7 +139,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
     }
     let (queue, held) = queue_and_held(&snap)?;
     let items: Vec<Item> = queue.iter().map(|entry| entry.value.clone()).collect();
-    let plan = plan::plan(&items, &held, config.batch);
+    let plan = plan::plan(&items, &held, config.batch, config.urgent_window_secs);
     let entry = |id: &String| queue.iter().find(|entry| &entry.value.id == id).expect("planned item is queued");
 
     if let Some(id) = plan.cycles.first() {

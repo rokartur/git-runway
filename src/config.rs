@@ -9,6 +9,7 @@ pub const STARTER: &str = r#"# git-runway reads this file from the main checkout
 target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
+# urgent_window_secs = 300  # limit how far --urgent can jump ahead
 # jobs = 4            # worktrees used at once to isolate a failing item
 # worktrees = ".worktrees"   # where the task worktrees are, below the main checkout
 # worktree_cmd = "worktree"  # git subcommand whose `add` makes a task worktree
@@ -86,6 +87,7 @@ pub struct Config {
     pub push: Option<String>,
     #[serde(default = "default_batch")]
     pub batch: usize,
+    pub urgent_window_secs: Option<u64>,
     #[serde(default = "default_jobs")]
     pub jobs: usize,
     #[serde(default = "default_worktrees")]
