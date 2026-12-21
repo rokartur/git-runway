@@ -2,7 +2,7 @@
 
 The target branch (`main` unless `.runway.toml` says otherwise) moves only through the queue. Do not commit on it, merge into it or push it.
 
-1. `git runway start <task>` prints a worktree path. Work and commit only there.
+1. `git runway start <task>` prints a worktree path. Add `--goal "short description"` at creation so other agents can see the task in `status` and `top`. Work and commit only there.
 2. `git runway submit --wait` queues your branch and blocks until the verdict.
    Exit 0: it landed and the worktree went back to the pool. You are done.
    Exit 1: read `state` in the JSON.

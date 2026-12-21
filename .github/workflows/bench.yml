@@ -10,13 +10,13 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
-      - name: Build git-mq at 10ecee9
+      - run: cargo build --release --locked
+      - name: Build git-mq at f77195b
         run: |
           git clone -q https://github.com/stefanpenner/git-mq /tmp/git-mq
-          git -C /tmp/git-mq checkout -q 10ecee9
+          git -C /tmp/git-mq checkout -q f77195b
           cargo build --release --manifest-path /tmp/git-mq/Cargo.toml --bin git-mq --example bench
       - name: Three interleaved rounds, git-mq then git-runway
         run: |

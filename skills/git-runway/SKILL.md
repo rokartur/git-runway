@@ -10,7 +10,7 @@ The user wants the queue in a repo that has no `.runway.toml`: follow [SETUP.md]
 ## Land a task
 
 1. **Read the flow.** `git runway guide` prints it, and its text is the authority: this file adds only what it leaves out. `git runway doctor` must print `"ok":true`; a failed check names its own fix.
-2. **Start.** `git runway start <task>` prints a worktree path. Every edit and commit happens under that path. The main checkout stays as it is.
+2. **Start.** `git runway start <task>` prints a worktree path. Add `--goal "short description"` at creation so other agents can see the task in `status` and `top`. Every edit and commit happens under that path. The main checkout stays as it is.
 3. **Check your change** the way the repo's rules say. The queue runs the gate again on the batch, so run here only the checks that give a faster answer than a failed submit.
 4. **Submit.** `git runway submit --wait` lands the branch and pushes the target, so it is the commit-and-push moment: run it when the user asked to commit, ship or land. Without that ask, stop with the work in the worktree and report its path.
    A gate can run longer than your command time limit: start the submit in the background. A call that was cut off: `git runway wait`.
