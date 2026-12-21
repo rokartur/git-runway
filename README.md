@@ -16,35 +16,44 @@ together and the first failure kills the rest: a run costs the slowest gate, not
 
 ## Measured against git-mq
 
-![Drain time per item in ms for batches of 4, 16, 32 and 64. macOS: git-mq 113, 60, 52, 42, git-runway 74, 34, 28, 20. Linux: git-mq 45, 25, 21, 19, git-runway 26, 11, 9, 7.](docs/bench.svg)
+With 100 one-commit branches, git-runway v0.2.0 drained the queue in **2.16 s**
+at batch size 64, compared with **4.79 s** for [git-mq at `f77195b`](https://github.com/stefanpenner/git-mq/tree/f77195b).
+With one failing branch out of 16 and a one-second gate, both tools landed 15 changes
+and isolated the failure. git-runway took **3.85 s** and git-mq took **11.75 s**.
 
-Drain time per item, median of paired rounds, git-mq at `10ecee9`. With a 1 s gate,
-16 items and one of them bad, the queue is empty after 11.9 s with git-mq and after 3.9 s
-with git-runway (Linux: 9.8 s and 4.3 s).
+![Median queue drain time on a Mac Studio M1 Max. git-runway took less time in all five scenarios. Exact times follow in the table.](docs/bench.svg)
 
 <details>
 <summary><b>Method and numbers</b></summary>
 
-The workload is the one from git-mq's `examples/bench.rs`: 100 branches of one commit,
-every verified batch pushed to a bare remote. In a paired round the two tools alternate
-per batch size. Five rounds ran on a Mac Studio (M1 Max, macOS 27), three on a GitHub
-`ubuntu-latest` runner (x86_64), where `.github/workflows/bench.yml` repeats them on demand.
+| Branches | Batch size | Failures | git-mq | git-runway | Speedup |
+| -------: | ---------: | -------: | -----: | ---------: | ------: |
+| 100 | 4 | 0 | 12.70 s | 8.08 s | 1.57× |
+| 100 | 16 | 0 | 7.26 s | 3.79 s | 1.92× |
+| 100 | 32 | 0 | 5.89 s | 3.51 s | 1.68× |
+| 100 | 64 | 0 | 4.79 s | 2.16 s | 2.22× |
+| 16 | 16 | 1 | 11.75 s | 3.85 s | 3.05× |
 
-| batch | git-mq, macOS | git-runway, macOS | git-mq, Linux | git-runway, Linux |
-| ----: | ------------: | ----------------: | ------------: | ----------------: |
-|     4 |        113 ms |             74 ms |         45 ms |             26 ms |
-|    16 |         60 ms |             34 ms |         25 ms |             11 ms |
-|    32 |         52 ms |             28 ms |         21 ms |              9 ms |
-|    64 |         42 ms |             20 ms |         19 ms |              7 ms |
+Times are medians of three paired rounds on a Mac Studio (M1 Max, macOS 27.3,
+Apple Git 2.54.0). Speedup is the git-mq median divided by the git-runway median.
+Batch size 4 showed the most variation. git-runway took 7.99–12.83 s across the three
+rounds, while git-mq took 12.33–12.91 s.
 
-Part of the macOS gap is one lookup: `/usr/bin/git` there is an `xcrun` shim that adds about
-6 ms to every call, and a drain makes about 28 calls per batch. git-runway asks
-`git --exec-path` once and calls the binary it names.
+Each pair ran [git-mq's benchmark](https://github.com/stefanpenner/git-mq/blob/f77195b/examples/bench.rs)
+first, then [bench.sh](bench.sh). Timing starts after submission and includes pushing
+each verified batch to a local bare remote. The git-mq harness calls `drain --once --push`
+and checks `status` until the queue is empty. git-runway runs one foreground `drain`.
+The 100-branch runs use a file check with no added delay. The failure case adds a
+one-second sleep to each gate run.
+
+[Raw results](docs/bench-v0.2.0-macos.txt) · [Earlier macOS and Linux measurements against git-mq `10ecee9`](https://github.com/rokartur/git-runway/blob/v0.2.0/README.md#measured-against-git-mq)
+
+To run the git-runway side locally:
 
 ```sh
-cargo build --release
-./bench.sh 4 16 32 64                      # the table
-ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16   # the bad item
+cargo build --release --locked
+./bench.sh 4 16 32 64
+ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16
 ```
 
 </details>
