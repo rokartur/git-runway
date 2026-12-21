@@ -63,6 +63,17 @@ One path instead of switches.
 
 ## Use
 
+Install with [Homebrew](https://github.com/rokartur/homebrew-tap) on macOS or Linux (arm64 and x86_64):
+
+```sh
+brew install rokartur/tap/git-runway
+```
+
+For updates, run `brew update && brew upgrade git-runway`. If you installed with the script
+before, check `which -a git-runway` for another copy earlier in your PATH.
+
+Or install directly from GitHub Releases:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rokartur/git-runway/main/install.sh | sh
 ```

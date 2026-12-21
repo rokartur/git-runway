@@ -27,4 +27,4 @@ The user wants the queue in a repo that has no `.runway.toml`: follow [SETUP.md]
 - `--no-verify` on a commit or a push to the target is the user's call. Ask first.
 - `.runway.toml` is read from the main checkout. A change to it lands like any other change and takes effect once the main checkout has it.
 - The `runway_*` MCP tools are the same commands. Use whichever the session has.
-- `git runway` not found: `curl -fsSL https://raw.githubusercontent.com/rokartur/git-runway/main/install.sh | sh` installs it to `~/.local/bin`.
+- If `git runway` is missing, use `brew install rokartur/tap/git-runway` with Homebrew. Otherwise, `curl -fsSL https://raw.githubusercontent.com/rokartur/git-runway/main/install.sh | sh` installs it to `~/.local/bin`.
