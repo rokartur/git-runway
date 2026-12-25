@@ -4,7 +4,7 @@
 # Usage: cargo build --release && ./bench.sh [batch sizes, default 4 16 32 64]
 # Env: ITEMS=100, GATE_SECS=0 (sleep per gate run), BAD=0 (last items that fail), JOBS=4.
 set -eu
-bin=$(cd "$(dirname "$0")" && pwd)/target/release/git-runway
+bin=$(cd "$(dirname "$0")" && pwd)/target/release/git-airfield
 items=${ITEMS:-100} gate_secs=${GATE_SECS:-0} bad=${BAD:-0} jobs=${JOBS:-4}
 gate='set -- BAD_*; test ! -e $1'
 [ "$gate_secs" = 0 ] || gate="sleep $gate_secs && $gate"

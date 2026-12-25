@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 310" role="img" aria-labelledby="t d">
-<title id="t">Queue drain time, git-mq and git-runway</title>
+<title id="t">Queue drain time, git-mq and git-airfield</title>
 <desc id="d">Median seconds to drain 100 branches at four batch sizes, then 16 branches with one failure and a one-second gate. Lower is better.</desc>
 <style>
 :root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}
@@ -24,7 +24,7 @@ svg{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,
 <rect class="bg" width="880" height="310" rx="8"/>
 <text class="title" x="16" y="25">Mac Studio M1 Max · median drain time · lower is better</text>
 <rect class="old" x="548" y="14" width="13" height="13" rx="3"/><text x="568" y="25">git-mq f77195b</text>
-<rect class="green" x="700" y="14" width="13" height="13" rx="3"/><text x="720" y="25">git-runway v0.2.0</text>
+<rect class="green" x="700" y="14" width="13" height="13" rx="3"/><text x="720" y="25">git-airfield v0.2.0</text>
 <path class="grid" d="M16 248H864"/>
 <text x="16" y="73">Batch 4</text>
 <rect class="old" x="116" y="52" width="660.4" height="15" rx="3"/><text class="strong" x="782.4" y="64">12.70 s</text>

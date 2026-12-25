@@ -18,7 +18,7 @@ jobs:
           git clone -q https://github.com/stefanpenner/git-mq /tmp/git-mq
           git -C /tmp/git-mq checkout -q f77195b
           cargo build --release --manifest-path /tmp/git-mq/Cargo.toml --bin git-mq --example bench
-      - name: Three interleaved rounds, git-mq then git-runway
+      - name: Three interleaved rounds, git-mq then git-airfield
         run: |
           ulimit -n 10240
           export PATH=/tmp/git-mq/target/release:$PATH

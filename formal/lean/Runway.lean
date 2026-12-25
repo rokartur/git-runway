@@ -1,5 +1,5 @@
 /-
-  Proofs for the pure core of git-runway. Lean 4 core only, no Mathlib, no sorry.
+  Proofs for the pure core of git-airfield. Lean 4 core only, no Mathlib, no sorry.
 
   Mirrors:
     src/search.rs   `search`, `picks` and the `hint` guess, on a target known to be green

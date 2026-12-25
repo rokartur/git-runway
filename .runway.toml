@@ -1,4 +1,4 @@
-# git-runway reads this file from the main checkout, never from a submitted branch.
+# git-airfield reads this file from the main checkout, never from a submitted branch.
 target = "main"
 push = "origin"       # push every verified batch to this remote
 # batch = 8           # most items verified together

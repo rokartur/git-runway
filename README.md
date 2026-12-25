@@ -1,4 +1,4 @@
-# git-runway
+# git-airfield
 
 A local merge queue for parallel coding agents. Branches are verified in batches on
 warm worktrees, and only passing work reaches `main`. A Rust reimplementation of the
@@ -8,7 +8,7 @@ ideas in [git-mq](https://github.com/stefanpenner/git-mq).
 
 ## A failed batch costs 3 gate runs, not 5
 
-![Item 7 of a batch of 8 is bad. A sequential bisect takes 5 gate runs of wall time. git-runway with 7 jobs verifies all 7 prefixes at once and takes 3.](docs/search.svg)
+![Item 7 of a batch of 8 is bad. A sequential bisect takes 5 gate runs of wall time. git-airfield with 7 jobs verifies all 7 prefixes at once and takes 3.](docs/search.svg)
 
 When a batch fails, up to `jobs` prefixes of the batch are verified at once, each in its
 own worktree. When the search ends, items 1 to 6 land. All gates of a run also start
@@ -16,17 +16,17 @@ together and the first failure kills the rest: a run costs the slowest gate, not
 
 ## Measured against git-mq
 
-With 100 one-commit branches, git-runway v0.2.0 drained the queue in **2.16 s**
+With 100 one-commit branches, git-airfield v0.2.0 drained the queue in **2.16 s**
 at batch size 64, compared with **4.79 s** for [git-mq at `f77195b`](https://github.com/stefanpenner/git-mq/tree/f77195b).
 With one failing branch out of 16 and a one-second gate, both tools landed 15 changes
-and isolated the failure. git-runway took **3.85 s** and git-mq took **11.75 s**.
+and isolated the failure. git-airfield took **3.85 s** and git-mq took **11.75 s**.
 
-![Median queue drain time on a Mac Studio M1 Max. git-runway took less time in all five scenarios. Exact times follow in the table.](docs/bench.svg)
+![Median queue drain time on a Mac Studio M1 Max. git-airfield took less time in all five scenarios. Exact times follow in the table.](docs/bench.svg)
 
 <details>
 <summary><b>Method and numbers</b></summary>
 
-| Branches | Batch size | Failures | git-mq | git-runway | Speedup |
+| Branches | Batch size | Failures | git-mq | git-airfield | Speedup |
 | -------: | ---------: | -------: | -----: | ---------: | ------: |
 | 100 | 4 | 0 | 12.70 s | 8.08 s | 1.57× |
 | 100 | 16 | 0 | 7.26 s | 3.79 s | 1.92× |
@@ -35,20 +35,20 @@ and isolated the failure. git-runway took **3.85 s** and git-mq took **11.75 s**
 | 16 | 16 | 1 | 11.75 s | 3.85 s | 3.05× |
 
 Times are medians of three paired rounds on a Mac Studio (M1 Max, macOS 27.3,
-Apple Git 2.54.0). Speedup is the git-mq median divided by the git-runway median.
-Batch size 4 showed the most variation. git-runway took 7.99–12.83 s across the three
+Apple Git 2.54.0). Speedup is the git-mq median divided by the git-airfield median.
+Batch size 4 showed the most variation. git-airfield took 7.99–12.83 s across the three
 rounds, while git-mq took 12.33–12.91 s.
 
 Each pair ran [git-mq's benchmark](https://github.com/stefanpenner/git-mq/blob/f77195b/examples/bench.rs)
 first, then [bench.sh](bench.sh). Timing starts after submission and includes pushing
 each verified batch to a local bare remote. The git-mq harness calls `drain --once --push`
-and checks `status` until the queue is empty. git-runway runs one foreground `drain`.
+and checks `status` until the queue is empty. git-airfield runs one foreground `drain`.
 The 100-branch runs use a file check with no added delay. The failure case adds a
 one-second sleep to each gate run.
 
-[Raw results](docs/bench-v0.2.0-macos.txt) · [Earlier macOS and Linux measurements against git-mq `10ecee9`](https://github.com/rokartur/git-runway/blob/v0.2.0/README.md#measured-against-git-mq)
+[Raw results](docs/bench-v0.2.0-macos.txt) · [Earlier macOS and Linux measurements against git-mq `10ecee9`](https://github.com/rokartur/git-airfield/blob/v0.2.0/README.md#measured-against-git-mq)
 
-To run the git-runway side locally:
+To run the git-airfield side locally:
 
 ```sh
 cargo build --release --locked
@@ -62,7 +62,7 @@ ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16
 
 One path instead of switches.
 
-|                             | git-mq | git-runway |
+|                             | git-mq | git-airfield |
 | --------------------------- | -----: | ---------: |
 | commands                    |     27 |         21 |
 | command-line flags          |     58 |          4 |
@@ -75,60 +75,60 @@ One path instead of switches.
 Install with [Homebrew](https://github.com/rokartur/homebrew-tap) on macOS or Linux (arm64 and x86_64):
 
 ```sh
-brew install rokartur/tap/git-runway
+brew install rokartur/tap/git-airfield
 ```
 
-For updates, run `brew update && brew upgrade git-runway`. If you installed with the script
-before, check `which -a git-runway` for another copy earlier in your PATH.
+For updates, run `brew update && brew upgrade git-airfield`. If you installed with the script
+before, check `which -a git-airfield` for another copy earlier in your PATH.
 
 Or install directly from GitHub Releases:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rokartur/git-runway/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rokartur/git-airfield/main/install.sh | sh
 ```
 
 The script puts the release binary for macOS or Linux (arm64, x86_64) in `~/.local/bin`.
-Rust is not necessary. From source: `cargo install --git https://github.com/rokartur/git-runway`.
+Rust is not necessary. From source: `cargo install --git https://github.com/rokartur/git-airfield`.
 
 ```sh
 cd your-repo
-git runway init        # writes .runway.toml, installs pre-push and pre-commit hooks
+git airfield init        # writes .runway.toml, installs pre-push and pre-commit hooks
 $EDITOR .runway.toml   # set the gates
-git runway doctor
+git airfield doctor
 ```
 
 ```sh
-git runway start fix-login        # {"worktree": ".../.worktrees/slot-1", ...}
+git airfield start fix-login        # {"worktree": ".../.worktrees/slot-1", ...}
 cd .worktrees/slot-1
 # edit, git commit
-git runway submit --wait          # {"id":"fix-login","state":"landed",...}
+git airfield submit --wait          # {"id":"fix-login","state":"landed",...}
 ```
 
 <details>
 <summary><b>For agents</b>: JSON replies, exit codes, failure cards, stacks</summary>
 
 - Every command prints JSON: compact when piped, indented on a terminal.
-- `git runway submit --wait` is one call from "I committed" to the verdict. Exit 0 landed,
+- `git airfield submit --wait` is one call from "I committed" to the verdict. Exit 0 landed,
   exit 1 did not, exit 2 the command itself failed (`{"error": ...}` on stderr).
 - A failure card is at most 2 KB of JSON: the gate, its exit code, the end of its output
   without color codes or progress rewrites, the full log path, the items it was tested on
   top of, and the fix.
 - Replies carry `next`: the commands that make sense now.
 - No rebase before submit: the queue replays the commits onto `main` in the object store.
-- Give a task a goal with `RUNWAY_AGENT=alice git runway start login --goal "Fix login on mobile"`.
-  Both `git runway status` (under `worktrees`) and `git runway top` show who started it and why,
+- Give a task a goal with `RUNWAY_AGENT=alice git airfield start login --goal "Fix login on mobile"`.
+  Both `git airfield status` (under `worktrees`) and `git airfield top` show who started it and why,
   even before submission. Starting the same task again keeps the original owner and goal.
   MCP clients can pass `goal` to `runway_start`.
-- A stack: `git runway start <task> --from <parent>`. A branch that contains another queued
+- A stack: `git airfield start <task> --from <parent>`. A branch that contains another queued
   branch waits for it, lands only its own commits, and survives an amend of its parent.
-  `git runway sync` moves those commits onto the parent's new head, or onto `main`.
-- `git runway claim` without an id takes the oldest failure nobody holds.
+  `git airfield sync` moves those commits onto the parent's new head, or onto `main`.
+- `git airfield claim` without an id takes the oldest failure nobody holds.
 - A red `main` pauses the queue with a reason instead of blaming whoever submitted next.
-- `git runway guide` prints the workflow for `AGENTS.md`; `git runway mcp` serves the same
+- `git airfield guide` prints the workflow for `AGENTS.md`; `git airfield mcp` serves the same
   commands as MCP tools and sends that guide as the server instructions.
-- An agent skill is in [`skills/git-runway`](skills/git-runway): how to land a task, read
+- An agent skill is in [`skills/git-airfield`](skills/git-airfield): how to land a task, read
   the verdict, and add the queue to a repo. Install it with
-  `npx skills add rokartur/git-runway`.
+  `npx skills add rokartur/git-airfield`.
 
 </details>
 
@@ -159,7 +159,7 @@ git runway submit --wait          # {"id":"fix-login","state":"landed",...}
 
 git-mq commands without a command here, and what does their job:
 
-| git-mq | git-runway |
+| git-mq | git-airfield |
 | --- | --- |
 | `failures` | `status` lists the failures, `claim` takes the oldest free one and prints its card. |
 | `watch` | `top`. |
@@ -187,7 +187,7 @@ jobs = 4             # worktrees used at once to find a failing item
 worktrees = ".agents/worktrees"  # where the task worktrees are; default .worktrees
 worktree_cmd = "coworktree"      # git subcommand whose `add` makes a task worktree; default worktree
 impact = "tools/affected.sh"
-fixer = "claude -p 'Fix the failure described on stdin, commit, run: git runway submit'"
+fixer = "claude -p 'Fix the failure described on stdin, commit, run: git airfield submit'"
 
 [hooks]
 landed = "notify-send \"$RUNWAY_ITEM landed\""
@@ -212,7 +212,7 @@ submission times, so restarting the queue leaves the order intact.
 **Task worktrees** are made by `git <worktree_cmd> add --detach --force <path> <commit>`
 in `worktrees`, a path below the main checkout. The worktrees a gate runs in are always
 made by `git worktree`, so a gate sees only what is committed. Change `worktrees` when
-`git runway status` lists no worktree: a task that has one stays at the old path.
+`git airfield status` lists no worktree: a task that has one stays at the old path.
 **Gates** of one run start together on the same tree, and the first that fails stops the
 others. Steps that need an order go in one gate: `run = "make build && make test"`.
 A retry needs a reason: `retries` without `retry_exit` or `retry_output` is a config
@@ -222,10 +222,10 @@ tests the first item that touches it before it halves the batch.
 
 **impact** gets the batch's changed files on stdin, one per line, and prints affected
 targets, one per line. Gates read them from `$RUNWAY_TARGETS`; a gate that uses that
-variable is skipped when the list is empty. `git runway impact` shows the result for the
+variable is skipped when the list is empty. `git airfield impact` shows the result for the
 current branch without running a gate.
 
-**Bazel.** In a Bazel workspace `git runway init` writes this setup by itself: an `impact`
+**Bazel.** In a Bazel workspace `git airfield init` writes this setup by itself: an `impact`
 script around `bazel query "kind(rule, rdeps(//..., set(<changed files>)))"` and one gate,
 `bazel test $RUNWAY_TARGETS`. A changed build file, a deleted file, a file name Bazel could
 misread or a failed query selects `//...`: the list can be too long, never too short.
@@ -244,7 +244,7 @@ the event as JSON on stdin.
 ![Clones push requests to refs/runway/in on the runner. Its post-receive hook takes each request once and starts the drain. The status and wait commands fetch the refs of the runner.](docs/remote.svg)
 
 The repository that runs the gates is the runner:
-`git runway init` there installs a `post-receive` hook. A clone that sets
+`git airfield init` there installs a `post-receive` hook. A clone that sets
 `git config runway.remote origin` runs no drain of its own. Its `submit`, `cancel`, `retry`
 and `claim` push a request to the runner, and `status` and `wait` read the runner's refs.
 Worktree leases stay local to each clone.
@@ -337,7 +337,7 @@ culprit is next to a prefix that passed.
 - Unix only (process groups, `sh`, `kill`). Needs git 2.38 or newer.
 - A drain lock whose pid was reused by another process looks live until that process ends.
 - A gate still running when its drain is killed keeps running in the verify worktree.
-- A worktree lease never expires: after an agent dies, `git runway release <task>` frees it.
+- A worktree lease never expires: after an agent dies, `git airfield release <task>` frees it.
 - TLC covers 2 items, 2 versions per item, 1 agent and 2 drains; a stack of 3; 3 tasks on
   2 worktrees. Larger bounds are not checked. The Lean proofs are about a model of the
   search and the drain loop written in Lean, not about the Rust source.

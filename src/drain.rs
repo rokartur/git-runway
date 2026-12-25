@@ -146,7 +146,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
         let card = Card {
             reason: "cycle".into(),
             summary: format!("{id} waits for an item that waits for {id}"),
-            fix: format!("git runway cancel {id}, land the other item, then submit {id} again"),
+            fix: format!("git airfield cancel {id}, land the other item, then submit {id} again"),
             ..Default::default()
         };
         quarantine(repo, config, entry(id), card)?;
@@ -184,7 +184,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
                     summary: format!("{id} does not apply on {}@{}", config.target, short(&base)),
                     files,
                     tested: base.clone(),
-                    fix: format!("on branch {id}: git runway sync, resolve, then: git runway submit --wait"),
+                    fix: format!("on branch {id}: git airfield sync, resolve, then: git airfield submit --wait"),
                     ..Default::default()
                 };
                 quarantine(repo, config, item, card)?;
@@ -212,7 +212,7 @@ fn cycle(repo: &Repo, config: &Config, logs: &Path) -> Result<bool> {
                 Found::Culprit { good, bad, fail } => (good, Some((bad - 1, fail))),
                 Found::BaseBroken(fail) => {
                     let reason = format!(
-                        "{} is red with no queued item applied: gate `{}` fails on {} (log: {}). Fix {}, then: git runway resume",
+                        "{} is red with no queued item applied: gate `{}` fails on {} (log: {}). Fix {}, then: git airfield resume",
                         config.target,
                         fail.gate,
                         short(&base),
@@ -448,7 +448,7 @@ fn gate_card(config: &Config, item: &Item, fail: Failure, tested: &str, on_top_o
         tail: fail.tail,
         log: fail.log.display().to_string(),
         tested: tested.to_string(),
-        fix: format!("commit a fix on branch {}, then: git runway submit --wait", item.id),
+        fix: format!("commit a fix on branch {}, then: git airfield submit --wait", item.id),
         ..Default::default()
     }
 }
@@ -475,7 +475,7 @@ pub fn sync_target(repo: &Repo, config: &Config, remote: Option<&str>) -> Result
     }
     if !git::is_ancestor(repo, &local, &theirs)? {
         let reason = format!(
-            "{} and {remote}/{} diverged. Rebase or reset {}, then: git runway resume",
+            "{} and {remote}/{} diverged. Rebase or reset {}, then: git airfield resume",
             config.target, config.target, config.target
         );
         pause(repo, &reason)?;

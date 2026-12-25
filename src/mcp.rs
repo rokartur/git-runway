@@ -36,7 +36,7 @@ fn handle(method: &str, params: &Value) -> Option<Value> {
         "initialize" => Some(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2024-11-05"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "git-runway", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "git-airfield", "version": env!("CARGO_PKG_VERSION") },
             "instructions": cmd::GUIDE,
         })),
         "ping" => Some(json!({})),

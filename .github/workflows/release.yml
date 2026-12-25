@@ -31,12 +31,12 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_STRIP: "true"
       - name: The binary runs and has the version of the tag
-        run: test "$("target/$TARGET/release/git-runway" --version)" = "git-runway ${GITHUB_REF_NAME#v}"
-      - run: tar -czf "git-runway-$TARGET.tar.gz" -C "target/$TARGET/release" git-runway
+        run: test "$("target/$TARGET/release/git-airfield" --version)" = "git-airfield ${GITHUB_REF_NAME#v}"
+      - run: tar -czf "git-airfield-$TARGET.tar.gz" -C "target/$TARGET/release" git-airfield
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: git-runway-${{ matrix.target }}.tar.gz
+          path: git-airfield-${{ matrix.target }}.tar.gz
 
   publish:
     needs: build
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" git-runway-*.tar.gz --repo "$GITHUB_REPOSITORY" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" git-airfield-*.tar.gz --repo "$GITHUB_REPOSITORY" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -61,4 +61,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh install.sh
-      - run: test "$("$HOME/.local/bin/git-runway" --version)" = "git-runway ${GITHUB_REF_NAME#v}"
+      - run: test "$("$HOME/.local/bin/git-runway" --version)" = "git-airfield ${GITHUB_REF_NAME#v}"

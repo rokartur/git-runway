@@ -7,7 +7,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 pub const NAMES: [&str; 3] = ["pre-push", "pre-commit", "post-receive"];
-const MARK: &str = "# git-runway managed hook";
+const MARK: &str = "# git-airfield managed hook";
+/// In the hooks from before the tool had this name.
+const OLD_MARK: &str = "# git-runway managed hook";
 
 pub fn path(repo: &Repo, name: &str) -> Result<PathBuf> {
     let hooks = repo.git(&["rev-parse", "--path-format=absolute", "--git-path", "hooks"])?;
@@ -16,7 +18,7 @@ pub fn path(repo: &Repo, name: &str) -> Result<PathBuf> {
 
 pub fn installed(repo: &Repo, name: &str) -> Result<bool> {
     let script = std::fs::read_to_string(path(repo, name)?);
-    Ok(script.is_ok_and(|script| script.contains(MARK)))
+    Ok(script.is_ok_and(|script| script.contains(MARK) || script.contains(OLD_MARK)))
 }
 
 /// Installs the hooks. A hook someone else wrote is left alone and reported.
@@ -26,8 +28,8 @@ pub fn install(repo: &Repo) -> Result<Vec<Value>> {
         let path = path(repo, name)?;
         // git runs post-receive inside the git directory with GIT_DIR set to it.
         let call = match name {
-            "post-receive" => "(unset GIT_DIR; cd .. && git runway hook post-receive)".to_string(),
-            _ => format!("git runway hook {name} \"$@\""),
+            "post-receive" => "(unset GIT_DIR; cd .. && git airfield hook post-receive)".to_string(),
+            _ => format!("git airfield hook {name} \"$@\""),
         };
         if path.exists() && !installed(repo, name)? {
             report.push(json!({ "hook": name, "installed": false, "fix": format!("add to {}: {call} || exit 1", path.display()) }));
@@ -67,8 +69,8 @@ pub fn run(repo: &Repo, name: &str) -> Result<i32> {
         if git::current_branch(&repo.root)?.as_deref() != Some(target) {
             return Ok(0);
         }
-        eprintln!("git-runway: {target} only moves through the queue.");
-        eprintln!("  git runway start <task>, commit there, git runway submit --wait");
+        eprintln!("git-airfield: {target} only moves through the queue.");
+        eprintln!("  git airfield start <task>, commit there, git airfield submit --wait");
         eprintln!("  bypass once: git commit --no-verify");
         return Ok(1);
     }
@@ -82,8 +84,8 @@ pub fn run(repo: &Repo, name: &str) -> Result<i32> {
     if !pushed.lines().any(|line| line.split(' ').nth(2) == Some(&target_ref)) {
         return Ok(0);
     }
-    eprintln!("git-runway: {target} is pushed by the queue after its gates pass.");
-    eprintln!("  git runway submit --wait");
+    eprintln!("git-airfield: {target} is pushed by the queue after its gates pass.");
+    eprintln!("  git airfield submit --wait");
     eprintln!("  bypass once: git push --no-verify");
     Ok(1)
 }

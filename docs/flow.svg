@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 250" role="img" aria-labelledby="t d">
-<title id="t">How an item moves through git-runway</title>
+<title id="t">How an item moves through git-airfield</title>
 <desc id="d">Agents submit branches to a queue kept in git refs. The drain replays a batch onto main and runs all gates at once. On a pass, one ref transaction moves main and removes the items from the queue. On a failure, a parallel prefix search finds the culprit: the prefixes that passed land, the culprit gets a failure card, and an agent claims it, fixes it and submits again.</desc>
 <style>
 :root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--ok:#1a7f37;--bad:#cf222e;--ok-bg:#dafbe1;--bad-bg:#ffebe9;--old:#afb8c1}

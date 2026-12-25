@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// Local merge queue for parallel coding agents. Every command prints JSON.
 #[derive(Parser)]
-#[command(name = "git-runway", version)]
+#[command(name = "git-airfield", version)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,

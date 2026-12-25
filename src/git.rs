@@ -138,10 +138,10 @@ pub fn tx(repo: &Repo, lines: &[String]) -> Result<bool> {
 
 /// For commits this tool writes itself: they must not need a configured user.
 pub const IDENT: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "git-runway"),
-    ("GIT_AUTHOR_EMAIL", "git-runway@localhost"),
-    ("GIT_COMMITTER_NAME", "git-runway"),
-    ("GIT_COMMITTER_EMAIL", "git-runway@localhost"),
+    ("GIT_AUTHOR_NAME", "git-airfield"),
+    ("GIT_AUTHOR_EMAIL", "git-airfield@localhost"),
+    ("GIT_COMMITTER_NAME", "git-airfield"),
+    ("GIT_COMMITTER_EMAIL", "git-airfield@localhost"),
 ];
 
 /// A commit whose message is `json`. With `pin`, the commit keeps that sha reachable.

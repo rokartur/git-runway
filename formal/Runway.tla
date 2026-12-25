@@ -1,5 +1,5 @@
 ------------------------------- MODULE Runway -------------------------------
-\* git-runway's refs and the processes that change them.
+\* git-airfield's refs and the processes that change them.
 \* Each action is one `git update-ref --stdin` transaction, or one read of the refs.
 \* Elsewhere: stacks and batch order in Stack.tla, worktree leases in Lease.tla,
 \* the culprit search in lean/Runway.lean. A conflict counts as bad work.

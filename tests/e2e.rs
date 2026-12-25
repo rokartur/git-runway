@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_git-runway");
+const BIN: &str = env!("CARGO_BIN_EXE_git-airfield");
 const GATE: &str = "[[gate]]\nname = 'test'\nrun = 'if [ -f BROKEN ]; then echo BROKEN is present; exit 1; fi'\n";
 
 struct Lab {
@@ -397,10 +397,10 @@ fn hooks_keep_direct_commits_and_pushes_off_the_target() {
     runway(&lab.root, &["init"]);
 
     let (code, _, stderr) = run(&lab.root, "git", &["commit", "--allow-empty", "-m", "direct"], &[]);
-    assert!(code != 0 && stderr.contains("git runway start"), "{stderr}");
+    assert!(code != 0 && stderr.contains("git airfield start"), "{stderr}");
     git(&lab.root, &["commit", "-q", "--allow-empty", "--no-verify", "-m", "direct"]);
     let (code, _, stderr) = run(&lab.root, "git", &["push", "origin", "main"], &[]);
-    assert!(code != 0 && stderr.contains("git runway submit"), "{stderr}");
+    assert!(code != 0 && stderr.contains("git airfield submit"), "{stderr}");
     assert_ne!(git(&remote, &["rev-parse", "main"]), git(&lab.root, &["rev-parse", "main"]));
 
     git(&lab.root, &["checkout", "-q", "-b", "side"]);
@@ -491,7 +491,7 @@ fn fix_starts_the_fixer_on_demand_and_only_once() {
     let (code, reply) = runway(&lab.root, &["fix", "broken"]);
     assert!(code == 2 && reply["error"].as_str().unwrap().contains("no `fixer`"), "{reply}");
 
-    let fixer = "sleep 1 && git rm -q BROKEN && echo ok > fixed.txt && git add fixed.txt && git commit -qm fix && git runway submit";
+    let fixer = "sleep 1 && git rm -q BROKEN && echo ok > fixed.txt && git add fixed.txt && git commit -qm fix && git airfield submit";
     std::fs::write(lab.root.join(".runway.toml"), format!("fixer = '{fixer}'\n{GATE}")).unwrap();
     let (code, reply) = runway(&lab.root, &["fix", "broken"]);
     assert_eq!((code, reply["fixer"].as_str()), (0, Some("started")), "{reply}");
@@ -534,6 +534,16 @@ fn uninstall_removes_only_the_hooks_init_wrote() {
     assert_eq!((code, &reply["removed_hooks"]), (0, &serde_json::json!(["pre-commit", "post-receive"])), "{reply}");
     assert!(foreign.exists());
     git(&lab.root, &["commit", "-q", "--allow-empty", "-m", "direct, no hook left"]);
+}
+
+#[test]
+fn init_replaces_the_hooks_from_before_the_tool_was_renamed() {
+    let lab = lab("oldhooks", GATE);
+    let hook = lab.root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\n# git-runway managed hook\ngit runway hook pre-commit \"$@\"\n").unwrap();
+    let (code, reply) = runway(&lab.root, &["init"]);
+    assert_eq!((code, &reply["hooks"][1]), (0, &serde_json::json!({ "hook": "pre-commit", "installed": true })), "{reply}");
+    assert!(std::fs::read_to_string(&hook).unwrap().contains("git airfield hook pre-commit"));
 }
 
 /// Runs only where `bazel` is on PATH: it starts real Bazel servers.
@@ -623,7 +633,7 @@ fn a_claim_belongs_to_one_agent_until_resubmit() {
     let wt = task(&lab, "bad", "BROKEN", "x");
     assert_eq!(runway(&wt, &["submit", "--wait"]).0, 1);
     let status = runway(&lab.root, &["status"]).1;
-    assert_eq!(status["next"], serde_json::json!(["git runway claim bad"]));
+    assert_eq!(status["next"], serde_json::json!(["git airfield claim bad"]));
     assert_eq!((&status["worktrees"][0]["task"], &status["worktrees"][0]["state"]), (&serde_json::json!("bad"), &serde_json::json!("failed")));
 
     let (code, mine) = runway_as(&lab.root, "alice", &["claim"]);
@@ -642,7 +652,7 @@ fn a_claim_belongs_to_one_agent_until_resubmit() {
 
 #[test]
 fn the_fixer_repairs_a_failed_item_in_its_worktree() {
-    let fixer = "git rm -q BROKEN && echo ok > fixed.txt && git add fixed.txt && git commit -qm fix && git runway submit";
+    let fixer = "git rm -q BROKEN && echo ok > fixed.txt && git add fixed.txt && git commit -qm fix && git airfield submit";
     let lab = lab("fixer", &format!("fixer = '{fixer}'\n{GATE}"));
     let wt = task(&lab, "needs-fix", "BROKEN", "x");
     // The fixer can land its repair before the wait looks: the wait's own answer proves nothing here.

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Everything git-runway knows lives under this ref namespace:
+/// Everything git-airfield knows lives under this ref namespace:
 /// q/<id> queued, failed/<id> quarantined, claim/<id>, wt/<slot> worktree lease,
 /// kept/<task> work a forced release took out, in/<id> a request from a clone,
 /// drain lock, paused, green (last verified target sha), log (event chain).

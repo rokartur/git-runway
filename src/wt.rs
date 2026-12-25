@@ -124,7 +124,7 @@ fn started(repo: &Repo, config: &Config, slot: &str, lease: &Lease, created: boo
         "goal": lease.goal,
         "worktree": path,
         "created": created,
-        "next": [format!("cd {}", path.display()), "git commit ...", "git runway submit --wait"],
+        "next": [format!("cd {}", path.display()), "git commit ...", "git airfield submit --wait"],
     })
 }
 
@@ -166,7 +166,7 @@ pub fn release(repo: &Repo, config: &Config, task: &str, force: bool) -> Result<
     let mut reply = json!({ "released": task, "worktree": slot_path(repo, config, &lease.name) });
     if let Some(reason) = busy(repo, config, lease, None)? {
         if !force {
-            bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git runway release {task} --force");
+            bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git airfield release {task} --force");
         }
         let kept = keep(repo, config, lease)?;
         reply["next"] = json!([format!("git branch {task} {kept}   # brings the work back")]);

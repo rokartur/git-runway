@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 
 pub const FILE: &str = ".runway.toml";
 
-pub const STARTER: &str = r#"# git-runway reads this file from the main checkout, never from a submitted branch.
+pub const STARTER: &str = r#"# git-airfield reads this file from the main checkout, never from a submitted branch.
 target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
@@ -29,7 +29,7 @@ run = "echo 'replace me with your build and test command'"
 "#;
 
 /// For a Bazel workspace: only the targets a batch can affect are built and tested.
-pub const BAZEL_STARTER: &str = r#"# git-runway reads this file from the main checkout, never from a submitted branch.
+pub const BAZEL_STARTER: &str = r#"# git-airfield reads this file from the main checkout, never from a submitted branch.
 target = "main"
 # push = "origin"     # push every verified batch to this remote
 # batch = 8           # most items verified together
@@ -154,7 +154,7 @@ fn default_timeout() -> u64 {
 pub fn load(repo: &Repo) -> Result<Config> {
     let path = repo.main_root().join(FILE);
     let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("no {}; run: git runway init", path.display()))?;
+        .with_context(|| format!("no {}; run: git airfield init", path.display()))?;
     parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
