@@ -1,8 +1,94 @@
 # git-airfield
 
-A local merge queue for parallel coding agents. Branches are verified in batches on
-warm worktrees, and only passing work reaches `main`. A Rust reimplementation of the
-ideas in [git-mq](https://github.com/stefanpenner/git-mq).
+Worktrees and a merge queue for parallel coding agents. `git airfield add` makes a worktree
+that shares the disk space of unchanged files with the ones you have. `git airfield submit`
+verifies branches in batches, and only passing work reaches `main`.
+
+Up to v0.2.0 this tool was called git-runway and had only the queue. The queue keeps that
+name inside: `.runway.toml`, `refs/runway` and the `runway_*` MCP tools are as they were.
+
+## A worktree for 23 MiB, not 308
+
+```sh
+git airfield add -b feat/login               # ../repo-feat-login, on a new branch
+git airfield add -b fix ../fix origin/main   # the arguments of git worktree add
+git airfield remove ../fix
+```
+
+A new worktree of next.js (37,825 files), one run on a Mac Studio (M1 Max, APFS, Git 2.54):
+
+| | `git worktree add` | `git airfield add` | with a spare from `warm` |
+| --- | ---: | ---: | ---: |
+| disk space | 308 MiB | 23 MiB | |
+| time | 4.5 s | 2.7 s | 0.4 s |
+
+It works on APFS, and on Btrfs and XFS with reflinks. Elsewhere git writes the files as usual.
+The result is an ordinary worktree with the files, modes and index that git would make. A file
+is a clone of the one in the nearest checkout, and an edit on one side stays there.
+
+<details>
+<summary><b>Worktree commands</b>: ignored files, a spare, worktrees you have already</summary>
+
+| command | does |
+| --- | --- |
+| `add`, `new` | a worktree, with the options of `git worktree add`. Without a path: next to the main checkout, or where `adopt` put the others. `--include <path>` clones an ignored file or directory along |
+| `include <worktree>` | clone the files that `.worktreeinclude` lists into a worktree that exists |
+| `warm <branch>`, `cool` | keep a spare checkout of the branch, which the next `add` takes over; stop that |
+| `compact [worktree]` | make a worktree share the files that another checkout has too. `--yes` does it, without it you see how much |
+| `adopt --worktrees-dir <dir>` | move the main checkout and its worktrees to `<dir>/main` and `<dir>/<branch>`. `--yes` does it, without it you see the moves |
+| `list`, `remove`, `move`, `lock`, `unlock`, `prune`, `repair` | the command of `git worktree` |
+
+**Ignored files.** `.worktreeinclude` in the root of a checkout lists, in the syntax of
+`.gitignore`, what a new worktree gets as well: a `.env`, `node_modules/`. Only files that git
+ignores in both checkouts are cloned, and none is overwritten. They are there before the
+`post-checkout` hook runs. The reply names each one that was left out, and why.
+
+**How `add` works.** Git registers the worktree without files. Whole directories are cloned where
+every file fits, single files elsewhere. `git hash-object` then reads each clone, and only one
+with the object id of the commit is recorded in the index. `git reset --hard`, the last step of
+`git worktree add` too, writes the rest: files with a filter such as Git LFS, `ident`, another
+encoding or CRLF, and all that differ. With a sparse checkout, `core.autocrlf=true` or
+`core.eol=crlf` git writes everything. A clone keeps the modification time of the file it comes
+from, on macOS also its extended attributes. A failed or interrupted `add` removes the worktree
+again.
+
+**`warm`** sets a `reference-transaction` hook in the repository's config, which runs a short
+shell check on every ref update and brings the spare up to date after a commit to the branch.
+That needs git 2.54. With an older git the spare is renewed only after it was used.
+
+**`compact`** and **`adopt`** are for a quiet moment: close the editors, agents and builds in
+those worktrees first. `compact` compares the bytes, swaps the files in one step and, on macOS,
+puts a file back that a program has open. `adopt` moves everything or nothing, and refuses a
+locked worktree, one with a submodule and a place that is taken.
+
+**Claude Code** makes its worktrees this way with these hooks in `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "WorktreeCreate": [{ "hooks": [{ "type": "command", "command": "git airfield hook worktree-create" }] }],
+    "WorktreeRemove": [{ "hooks": [{ "type": "command", "command": "git airfield hook worktree-remove" }] }]
+  }
+}
+```
+
+They follow its settings `worktree.baseRef`, `symlinkDirectories` and `sparsePaths`. Claude Code
+leaves the worktrees of its subagents behind: `git airfield hook worktree-cleanup` removes those
+without changes.
+
+`AIRFIELD_TRACE=1` shows how many files were cloned, from where, and the time of each step.
+`AIRFIELD_NO_CLONE=1` leaves all files to git, `AIRFIELD_NO_BULK=1` clones no whole directories,
+`AIRFIELD_NO_POOL=1` ignores the spare.
+
+The ideas come from [git-coworktree](https://github.com/dwisiswant0/git-coworktree),
+[git-twig](https://github.com/leostera/git-twig) and [sap](https://github.com/rtzll/sap).
+
+</details>
+
+## The merge queue
+
+A Rust reimplementation of the ideas in [git-mq](https://github.com/stefanpenner/git-mq).
+Branches are verified in batches on warm worktrees.
 
 ![Agents submit branches to a queue in git refs. A batch is replayed onto main and all gates run at once. A pass lands in one ref transaction. A failure starts a parallel culprit search: the prefixes that passed land, the culprit gets a failure card.](docs/flow.svg)
 
@@ -60,35 +146,28 @@ ITEMS=16 GATE_SECS=1 BAD=1 ./bench.sh 16
 
 ## A small surface
 
-One path instead of switches.
+One path instead of switches. The worktree commands are counted here too.
 
 |                             | git-mq | git-airfield |
 | --------------------------- | -----: | ---------: |
-| commands                    |     27 |         21 |
-| command-line flags          |     58 |          4 |
+| commands                    |     27 |    21 + 13 |
+| command-line flags          |     58 |          8 |
 | config keys                 |     62 |         16 |
-| Rust lines in `src/`        | 15,901 |      3,617 |
-| direct crate dependencies   |     11 |          7 |
+| Rust lines in `src/`        | 15,901 |      5434 |
+| direct crate dependencies   |     11 |         10 |
 
 ## Use
 
-Install with [Homebrew](https://github.com/rokartur/homebrew-tap) on macOS or Linux (arm64 and x86_64):
+Install with Rust on macOS or Linux:
 
 ```sh
-brew install rokartur/tap/git-airfield
+cargo install --git https://github.com/rokartur/git-airfield
+git config --global alias.runway airfield   # if you used it as git runway
 ```
 
-For updates, run `brew update && brew upgrade git-airfield`. If you installed with the script
-before, check `which -a git-airfield` for another copy earlier in your PATH.
-
-Or install directly from GitHub Releases:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/rokartur/git-airfield/main/install.sh | sh
-```
-
-The script puts the release binary for macOS or Linux (arm64, x86_64) in `~/.local/bin`.
-Rust is not necessary. From source: `cargo install --git https://github.com/rokartur/git-airfield`.
+As long as the old `git-runway` is installed too, `git runway` starts that one: remove it with
+`brew uninstall git-runway`. The next release brings binaries under the new name. Until then
+`brew install rokartur/tap/git-runway` installs v0.2.0, which has none of the worktree commands.
 
 ```sh
 cd your-repo
@@ -107,7 +186,8 @@ git airfield submit --wait          # {"id":"fix-login","state":"landed",...}
 <details>
 <summary><b>For agents</b>: JSON replies, exit codes, failure cards, stacks</summary>
 
-- Every command prints JSON: compact when piped, indented on a terminal.
+- Every command prints JSON: compact when piped, indented on a terminal. Only `list`, `remove` and
+  the other commands of `git worktree` print what git prints.
 - `git airfield submit --wait` is one call from "I committed" to the verdict. Exit 0 landed,
   exit 1 did not, exit 2 the command itself failed (`{"error": ...}` on stderr).
 - A failure card is at most 2 KB of JSON: the gate, its exit code, the end of its output
@@ -133,7 +213,7 @@ git airfield submit --wait          # {"id":"fix-login","state":"landed",...}
 </details>
 
 <details>
-<summary><b>Commands</b>: all 21, and what replaces the git-mq ones</summary>
+<summary><b>Queue commands</b>: all 21, and what replaces the git-mq ones</summary>
 
 | command | does |
 | --- | --- |
@@ -185,7 +265,7 @@ batch = 8            # most items verified together
 # urgent_window_secs = 300  # optional head start for urgent items
 jobs = 4             # worktrees used at once to find a failing item
 worktrees = ".agents/worktrees"  # where the task worktrees are; default .worktrees
-worktree_cmd = "coworktree"      # git subcommand whose `add` makes a task worktree; default worktree
+worktree_cmd = "worktree"        # git subcommand whose `add` makes a task worktree; default git airfield
 impact = "tools/affected.sh"
 fixer = "claude -p 'Fix the failure described on stdin, commit, run: git airfield submit'"
 
@@ -209,10 +289,12 @@ minutes the older item goes first. Zero gives both priorities the same order by 
 time, with branch name breaking ties. Dependencies always take precedence. The window uses
 submission times, so restarting the queue leaves the order intact.
 
-**Task worktrees** are made by `git <worktree_cmd> add --detach --force <path> <commit>`
-in `worktrees`, a path below the main checkout. The worktrees a gate runs in are always
-made by `git worktree`, so a gate sees only what is committed. Change `worktrees` when
-`git airfield status` lists no worktree: a task that has one stays at the old path.
+**Task worktrees** are made as by `git airfield add`, or by `git <worktree_cmd> add --detach
+--force <path> <commit>`, in `worktrees`, a path below the main checkout. They get what
+`.worktreeinclude` lists. The worktrees a gate runs in do not, so a gate sees only what is
+committed. Change `worktrees` when `git airfield status` lists no worktree: a task that has
+one stays at the old path.
+
 **Gates** of one run start together on the same tree, and the first that fails stops the
 others. Steps that need an order go in one gate: `run = "make build && make test"`.
 A retry needs a reason: `retries` without `retry_exit` or `retry_output` is a config

@@ -556,9 +556,12 @@ dependencies = [
  "anyhow",
  "clap",
  "globset",
+ "libc",
  "ratatui",
+ "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "toml",
 ]
 

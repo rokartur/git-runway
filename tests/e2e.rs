@@ -1,10 +1,11 @@
+mod common;
+
+use common::{eventually, git, run, BIN};
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_git-airfield");
 const GATE: &str = "[[gate]]\nname = 'test'\nrun = 'if [ -f BROKEN ]; then echo BROKEN is present; exit 1; fi'\n";
 
 struct Lab {
@@ -26,30 +27,6 @@ fn lab(name: &str, config: &str) -> Lab {
     git(&root, &["add", ".runway.toml"]);
     git(&root, &["commit", "-q", "-m", "init"]);
     Lab { base, root }
-}
-
-fn run(dir: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> (i32, String, String) {
-    let bin_dir = Path::new(BIN).parent().unwrap().display().to_string();
-    let path = format!("{bin_dir}:{}", std::env::var("PATH").unwrap());
-    let out = Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", path)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("RUNWAY_AGENT")
-        .envs(envs.iter().copied())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
-    (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let (code, stdout, stderr) = run(dir, "git", args, &[]);
-    assert_eq!(code, 0, "git {args:?} failed: {stderr}");
-    stdout
 }
 
 fn runway_as(dir: &Path, agent: &str, args: &[&str]) -> (i32, Value) {
@@ -76,14 +53,6 @@ fn task(lab: &Lab, name: &str, file: &str, content: &str) -> PathBuf {
     let wt = PathBuf::from(reply["worktree"].as_str().unwrap());
     commit_file(&wt, file, content);
     wt
-}
-
-fn eventually(what: &str, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 fn idle(lab: &Lab) {

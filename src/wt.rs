@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::git::{self, Repo};
+use crate::include;
 use crate::state::{del, meta, now, put, Entry, Lease, Snapshot, NS};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -55,7 +56,7 @@ pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&s
 
 fn prepare(repo: &Repo, config: &Config, base: &str, slot: &str, task: &str) -> Result<()> {
     let path = slot_path(repo, config, slot);
-    git::checkout_clean(repo, &path, base, &config.worktree_cmd)?;
+    git::checkout_clean(repo, &path, base, config.worktree_cmd.as_deref(), include::listed(&repo.root)?)?;
     git::git(&path, &["checkout", "--quiet", "-b", task])?;
     Ok(())
 }

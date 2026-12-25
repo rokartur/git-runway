@@ -1,7 +1,19 @@
 ---
 name: git-airfield
-description: Land work through git-airfield, the local merge queue. Use in a repo whose main checkout has a `.runway.toml`, before the first edit, when a `git airfield` command fails or a submit comes back `failed`, `blocked` or `paused`, and when the user wants the queue added to a repo.
+description: Make worktrees that share disk space, and land work through the local merge queue, with git-airfield (`git airfield`, before `git runway`). Use before making a git worktree, in a repo whose main checkout has a `.runway.toml` before the first edit, when a `git airfield` command fails or a submit comes back `failed`, `blocked` or `paused`, and when the user wants the queue added to a repo.
 ---
+
+## Make a worktree
+
+For a repo with a `.runway.toml` skip this: its worktrees come from `git airfield start`.
+
+1. `git airfield add -b <branch> [<path> [<commit>]]` takes the options of `git worktree add`. The `worktree` in the reply is where to work. Without a path it is next to the main checkout.
+2. `skipped` in the reply names the ignored files that did not come along, and why. A file that is missing for good belongs in `.worktreeinclude`; for this one time add `--include <path>`.
+3. `git airfield remove <path>` when the work is merged. It refuses when there are changes: report that, do not force it.
+
+`git airfield adopt` and `git airfield compact` move or replace files in worktrees that others may be using. Without `--yes` they only show what they would do: show that to the user and ask.
+
+## The queue
 
 In a queue repo the target branch moves only through `git airfield`. The queue gives the worktree, runs the gate, lands the commits and pushes them. It stands in for a worktree you make by hand, for a commit on the target branch, and for a pull request and its merge.
 
@@ -27,4 +39,4 @@ The user wants the queue in a repo that has no `.runway.toml`: follow [SETUP.md]
 - `--no-verify` on a commit or a push to the target is the user's call. Ask first.
 - `.runway.toml` is read from the main checkout. A change to it lands like any other change and takes effect once the main checkout has it.
 - The `runway_*` MCP tools are the same commands. Use whichever the session has.
-- If `git airfield` is missing, use `brew install rokartur/tap/git-airfield` with Homebrew. Otherwise, `curl -fsSL https://raw.githubusercontent.com/rokartur/git-airfield/main/install.sh | sh` installs it to `~/.local/bin`.
+- If `git airfield` is missing: `cargo install --git https://github.com/rokartur/git-airfield`. If only `git runway` is there, it is the version before the name changed: it has the queue under that name, and no worktree commands.

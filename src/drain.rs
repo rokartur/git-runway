@@ -283,7 +283,7 @@ fn suspect(probe: &Probe, n: usize, fail: &Failure) -> Result<Option<usize>> {
 fn run_probes(probe: &Probe, prefixes: &[usize], tally: &mut Tally) -> Result<Vec<Option<Failure>>> {
     let slot = |index: usize| probe.repo.runway_dir().join("verify").join(index.to_string());
     for (index, &prefix) in prefixes.iter().enumerate() {
-        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix], "worktree")?;
+        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix], None, vec![])?;
     }
     let verdicts: Vec<Result<gate::Verdict>> = std::thread::scope(|scope| {
         let running: Vec<_> = prefixes

@@ -1,5 +1,8 @@
+use crate::add::{self, Request};
+use crate::include;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -54,6 +57,14 @@ impl Repo {
         Ok(Repo { root: root.into(), common: common.into(), remote: OnceLock::new() })
     }
 
+    /// Also from a bare repository or a git directory, which has no root: there it is the git directory.
+    pub fn discover_bare(dir: &Path) -> Result<Repo> {
+        Repo::discover(dir).or_else(|_| {
+            let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).context("not inside a git repository")?;
+            Ok(Repo { root: common.clone().into(), common: common.into(), remote: OnceLock::new() })
+        })
+    }
+
     /// The runner this clone follows (`git config runway.remote <name>`): its queue is the
     /// one this clone's commands read and file requests with.
     pub fn remote(&self) -> Option<&str> {
@@ -92,15 +103,25 @@ pub fn run(dir: &Path, args: &[&str], envs: &[(&str, &str)], stdin: Option<&str>
         .stderr(Stdio::piped())
         .spawn()
         .context("failed to run git")?;
-    if let Some(input) = stdin {
-        child.stdin.take().unwrap().write_all(input.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
+    let pipe = child.stdin.take();
+    let out = std::thread::scope(|scope| {
+        if let Some((mut pipe, input)) = pipe.zip(stdin) {
+            // Git can answer before it has read everything. Written from here, two full pipes would wait for each other.
+            scope.spawn(move || pipe.write_all(input.as_bytes()));
+        }
+        child.wait_with_output()
+    })?;
     Ok(Out {
         code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
     })
+}
+
+/// Runs git with the output on this terminal. Returns its exit code.
+pub fn show<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<i32> {
+    let status = Command::new(program()).arg("-C").arg(dir).args(args).status().context("failed to run git")?;
+    Ok(status.code().unwrap_or(1))
 }
 
 // macOS /usr/bin/git is an xcrun shim that adds about 6 ms to every call: find the real binary once.
@@ -287,19 +308,27 @@ pub fn replay(repo: &Repo, tip: &str, tip_tree: &str, commits: &[Commit]) -> Res
 }
 
 /// Puts `wt` at `sha` with no untracked files; ignored build caches stay warm.
-/// A missing worktree is made with `git <add_cmd> add`.
-pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, add_cmd: &str) -> Result<()> {
+/// A missing worktree is made with `git <add_cmd> add`, or without one with clones of this checkout's files.
+/// It gets the ignored files that `include` names, unless it has them.
+pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, add_cmd: Option<&str>, include: Vec<String>) -> Result<()> {
     if wt.join(".git").exists() {
         git(wt, &["checkout", "--quiet", "--detach", "--force", sha])?;
         git(wt, &["clean", "--quiet", "-fd"])?;
+        include::place(repo, &repo.root, wt, &include)?;
         return Ok(());
     }
     repo.git(&["worktree", "prune"])?;
     if wt.exists() {
         std::fs::remove_dir_all(wt)?;
     }
-    let path = wt.to_str().context("non-utf8 worktree path")?;
-    repo.git(&[add_cmd, "add", "--quiet", "--detach", "--force", path, sha])?;
+    let options = ["--quiet", "--detach", "--force"];
+    if let Some(cmd) = add_cmd {
+        let path = wt.to_str().context("non-utf8 worktree path")?;
+        repo.git(&[&[cmd, "add"], &options[..], &[path, sha]].concat())?;
+        return Ok(());
+    }
+    let request = Request { options: options.map(String::from).to_vec(), place: wt.into(), commit: Some(sha.into()), include, sparse: vec![] };
+    add::create(repo, &request)?;
     Ok(())
 }
 
@@ -337,4 +366,19 @@ pub fn is_dirty(dir: &Path) -> Result<bool> {
 
 pub fn short(sha: &str) -> &str {
     &sha[..sha.len().min(8)]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn git_may_answer_before_it_has_read_everything() {
+        let dir = std::env::temp_dir().join(format!("airfield-pipes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "n".repeat(50);
+        std::fs::write(dir.join(&name), "").unwrap();
+        // 500 KB in and 400 KB out: on macOS the pipe and git's buffer hold 64 KB each.
+        let out = super::run(&dir, &["hash-object", "--stdin-paths"], &[], Some(&format!("{name}\n").repeat(10_000))).unwrap();
+        assert_eq!(out.stdout.lines().count(), 10_000, "{}", out.stderr);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

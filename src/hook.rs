@@ -1,5 +1,5 @@
 use crate::git::{self, Repo};
-use crate::{cmd, config, drain};
+use crate::{cmd, config, drain, spare};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -57,6 +57,10 @@ pub fn uninstall(repo: &Repo) -> Result<Vec<&'static str>> {
 
 /// The exit code for the git hook `name`: 0 lets git continue.
 pub fn run(repo: &Repo, name: &str) -> Result<i32> {
+    if name == "refill" {
+        spare::refill(repo)?;
+        return Ok(0);
+    }
     let config = config::load(repo)?;
     let target = &config.target;
     if name == "post-receive" {

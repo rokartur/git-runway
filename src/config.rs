@@ -12,7 +12,7 @@ target = "main"
 # urgent_window_secs = 300  # limit how far --urgent can jump ahead
 # jobs = 4            # worktrees used at once to isolate a failing item
 # worktrees = ".worktrees"   # where the task worktrees are, below the main checkout
-# worktree_cmd = "worktree"  # git subcommand whose `add` makes a task worktree
+# worktree_cmd = "worktree"  # git subcommand whose `add` makes a task worktree, instead of git airfield
 # impact = "cmd"      # changed files on stdin, affected targets on stdout, see README
 # fixer = "cmd"       # runs in the failed item's worktree, failure card on stdin
 
@@ -92,8 +92,7 @@ pub struct Config {
     pub jobs: usize,
     #[serde(default = "default_worktrees")]
     pub worktrees: String,
-    #[serde(default = "default_worktree_cmd")]
-    pub worktree_cmd: String,
+    pub worktree_cmd: Option<String>,
     pub impact: Option<String>,
     pub fixer: Option<String>,
     #[serde(default)]
@@ -143,10 +142,6 @@ pub fn default_worktrees() -> String {
     ".worktrees".into()
 }
 
-fn default_worktree_cmd() -> String {
-    "worktree".into()
-}
-
 fn default_timeout() -> u64 {
     600
 }
@@ -167,9 +162,11 @@ pub fn parse(text: &str) -> Result<Config> {
     if config.worktrees.is_empty() || !inside {
         bail!("worktrees {:?} must be a path below the main checkout", config.worktrees);
     }
-    let word = config.worktree_cmd.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if config.worktree_cmd.is_empty() || config.worktree_cmd.starts_with('-') || !word {
-        bail!("worktree_cmd {:?} must be the name of a git subcommand", config.worktree_cmd);
+    if let Some(cmd) = &config.worktree_cmd {
+        let word = cmd.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if cmd.is_empty() || cmd.starts_with('-') || !word {
+            bail!("worktree_cmd {cmd:?} must be the name of a git subcommand");
+        }
     }
     if config.gates.is_empty() {
         bail!("no [[gate]]: without a gate every submit would land unverified");
@@ -219,7 +216,7 @@ mod tests {
     fn worktrees_stay_below_the_main_checkout_and_the_command_is_a_plain_name() {
         let gate = "\n[[gate]]\nname='t'\nrun='true'";
         let config = parse(&format!("worktrees = '.agents/worktrees'\nworktree_cmd = 'coworktree'{gate}")).unwrap();
-        assert_eq!((config.worktrees.as_str(), config.worktree_cmd.as_str()), (".agents/worktrees", "coworktree"));
+        assert_eq!((config.worktrees.as_str(), config.worktree_cmd.as_deref()), (".agents/worktrees", Some("coworktree")));
         for bad in ["worktrees = '../out'", "worktrees = '/tmp/out'", "worktrees = ''", "worktree_cmd = '--exec=x'", "worktree_cmd = 'a b'"] {
             assert!(parse(&format!("{bad}{gate}")).is_err(), "{bad}");
         }

@@ -1,24 +1,32 @@
+mod add;
+mod adopt;
 mod card;
+mod claude;
 mod cmd;
+mod compact;
 mod config;
 mod drain;
 mod gate;
 mod git;
 mod hook;
+mod include;
+mod index;
 mod mcp;
 mod plan;
 mod search;
+mod share;
+mod spare;
 mod state;
 mod top;
 mod wt;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Local merge queue for parallel coding agents. Every command prints JSON.
+/// Copy-on-write worktrees and a local merge queue for parallel coding agents. Every command prints JSON.
 #[derive(Parser)]
 #[command(name = "git-airfield", version)]
 struct Cli {
@@ -26,8 +34,58 @@ struct Cli {
     command: Cmd,
 }
 
+#[derive(Args)]
+struct ForGit {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<String>,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
+    /// Make a worktree that shares the disk space of unchanged files with the ones you have.
+    /// Takes the options of `git worktree add`, and --include <path> to clone an ignored file or directory.
+    /// Without a path it goes next to the main checkout, or where `adopt` put the others.
+    #[command(visible_alias = "new")]
+    Add(ForGit),
+    /// Clone the ignored files that .worktreeinclude lists into a worktree that exists already.
+    Include { worktree: PathBuf },
+    /// List the worktrees, as `git worktree list`.
+    List(ForGit),
+    /// Remove a worktree and keep its branch, as `git worktree remove`.
+    Remove(ForGit),
+    /// Move a worktree, as `git worktree move`.
+    Move(ForGit),
+    /// Protect a worktree from removal, as `git worktree lock`.
+    Lock(ForGit),
+    /// End the protection, as `git worktree unlock`.
+    Unlock(ForGit),
+    /// Forget worktrees whose directory is gone, as `git worktree prune`.
+    Prune(ForGit),
+    /// Repair the links after a directory was moved by hand, as `git worktree repair`.
+    Repair(ForGit),
+    /// Put the main checkout and its worktrees side by side: <dir>/main, <dir>/<branch>. Shows the moves first.
+    Adopt {
+        /// Move only this one.
+        worktree: Option<PathBuf>,
+        /// Remembered for the next worktrees.
+        #[arg(long, value_name = "DIR")]
+        worktrees_dir: Option<PathBuf>,
+        /// Move them.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Make a worktree share the disk space of files that another checkout has too. Shows how much first.
+    Compact {
+        #[arg(default_value = ".")]
+        worktree: PathBuf,
+        /// Replace the files. A file that a program has open stays.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Keep a spare checkout of a branch, which the next worktree takes over at once.
+    Warm { branch: String },
+    /// Remove the spare checkout and stop preparing it.
+    Cool,
     /// Write a starter .runway.toml and install the pre-push and pre-commit hooks.
     Init,
     /// Get a worktree on a new branch for a task. Reuses a free pooled worktree.
@@ -120,11 +178,25 @@ fn run(command: Cmd) -> Result<i32> {
             mcp::serve()?;
             return Ok(0);
         }
+        Cmd::List(_) | Cmd::Remove(_) | Cmd::Move(_) | Cmd::Lock(_) | Cmd::Unlock(_) | Cmd::Prune(_) | Cmd::Repair(_) => {
+            return add::pass_to_git(&std::env::args().skip(1).collect::<Vec<_>>());
+        }
+        Cmd::Hook { ref name, .. } if name.starts_with("worktree-") => return claude::run(name),
         _ => {}
     }
-    let repo = git::Repo::discover(Path::new("."))?;
+    let needs_no_checkout = matches!(command, Cmd::Add(_) | Cmd::Adopt { .. } | Cmd::Warm { .. } | Cmd::Cool | Cmd::Hook { .. });
+    let repo = if needs_no_checkout { git::Repo::discover_bare(Path::new("."))? } else { git::Repo::discover(Path::new("."))? };
     let reports_outcome = matches!(command, Cmd::Wait { .. } | Cmd::Submit { wait: true, .. } | Cmd::Doctor | Cmd::Sync);
     let reply = match command {
+        Cmd::Add(ForGit { args }) => match add::add(&repo, &args)? {
+            Some(reply) => reply,
+            None => return add::pass_to_git(&[&["add".to_string()], &args[..]].concat()),
+        },
+        Cmd::Include { worktree } => include::include(&repo, &worktree)?,
+        Cmd::Adopt { worktree, worktrees_dir, yes } => adopt::adopt(&repo, worktrees_dir.as_deref(), worktree.as_deref(), yes)?,
+        Cmd::Compact { worktree, yes } => compact::compact(&repo, &worktree, yes)?,
+        Cmd::Warm { branch } => spare::warm(&repo, &branch)?,
+        Cmd::Cool => spare::cool(&repo)?,
         Cmd::Init => cmd::init(&repo)?,
         Cmd::Start { task, from, goal } => cmd::start(&repo, &task, from.as_deref(), goal.as_deref())?,
         Cmd::Sync => cmd::sync(&repo)?,
@@ -148,7 +220,7 @@ fn run(command: Cmd) -> Result<i32> {
             top::top(&repo)?;
             return Ok(0);
         }
-        Cmd::Guide | Cmd::Mcp => unreachable!("handled above"),
+        _ => unreachable!("handled above"),
     };
     if std::io::stdout().is_terminal() {
         println!("{}", serde_json::to_string_pretty(&reply)?);

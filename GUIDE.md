@@ -18,3 +18,8 @@ The target branch (`main` unless `.runway.toml` says otherwise) moves only throu
 Every command prints JSON. A `next` field lists the commands that make sense now.
 If a call times out, run `git airfield wait`: the queue keeps working without you.
 Rebasing on `main` before submit is not needed: the queue replays your commits itself.
+
+A worktree that is not for the queue: `git airfield add` instead of `git worktree add`. It takes the
+same options, and unchanged files share the disk space of this checkout. `.worktreeinclude` lists the
+ignored files it brings along, such as `.env`: do not copy them by hand. `git airfield include <worktree>`
+does that for a worktree made another way.

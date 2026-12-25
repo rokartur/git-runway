@@ -22,7 +22,7 @@ pub fn agent(repo: &Repo) -> String {
 
 /// The configured worktree directory; the default when the config does not load, so that
 /// `init` and `uninstall` still work on a broken config.
-fn worktrees_dir(repo: &Repo) -> String {
+pub fn worktrees_dir(repo: &Repo) -> String {
     config::load(repo).map_or_else(|_| config::default_worktrees(), |config| config.worktrees)
 }
 
