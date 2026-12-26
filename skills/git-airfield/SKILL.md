@@ -40,4 +40,4 @@ The user wants the queue in a repo that has no `.runway.toml`: follow [SETUP.md]
 - `--no-verify` on a commit or a push to the target is the user's call. Ask first.
 - `.runway.toml` is read from the main checkout. A change to it lands like any other change and takes effect once the main checkout has it.
 - The `runway_*` MCP tools are the same commands. Use whichever the session has.
-- If `git airfield` is missing: `cargo install --git https://github.com/rokartur/git-airfield`. If only `git runway` is there, it is the version before the name changed: it has the queue under that name, and no worktree commands.
+- If `git airfield` is missing: `brew install rokartur/tap/git-airfield`, or without Homebrew `cargo install --git https://github.com/rokartur/git-airfield`. If only `git runway` is there, it is the version before the name changed: it has the queue under that name, and no worktree commands.

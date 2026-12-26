@@ -161,16 +161,23 @@ One path instead of switches. The worktree commands are counted here too.
 
 ## Use
 
-Install with Rust on macOS or Linux:
+Install with [Homebrew](https://github.com/rokartur/homebrew-tap) on macOS or Linux (arm64 and x86_64):
 
 ```sh
-cargo install --git https://github.com/rokartur/git-airfield
-git config --global alias.runway airfield   # if you used it as git runway
+brew install rokartur/tap/git-airfield
 ```
 
-As long as the old `git-runway` is installed too, `git runway` starts that one: remove it with
-`brew uninstall git-runway`. The next release brings binaries under the new name. Until then
-`brew install rokartur/tap/git-runway` installs v0.2.0, which has none of the worktree commands.
+Or put the release binary in `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rokartur/git-airfield/main/install.sh | sh
+```
+
+Both keep `git runway` as a second name, for hooks and scripts from v0.2.0. If you have git-runway
+from Homebrew, run `brew uninstall git-runway` first: `brew upgrade` does not move you to the new
+name. If `git runway --version` still prints 0.2.0 or older, `which -a git-runway` shows the old
+copy that comes first in your PATH. From source:
+`cargo install --git https://github.com/rokartur/git-airfield`.
 
 ```sh
 cd your-repo
