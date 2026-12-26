@@ -50,14 +50,22 @@ pub fn ensure_drain(repo: &Repo) -> Result<()> {
     }
     std::fs::create_dir_all(repo.runway_dir())?;
     let log = File::options().create(true).append(true).open(repo.runway_dir().join("drain.log"))?;
-    Command::new(std::env::current_exe()?)
-        .arg("drain")
-        .current_dir(repo.main_root())
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+    in_background(
+        Command::new(std::env::current_exe()?)
+            .arg("drain")
+            .current_dir(repo.main_root())
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )
+}
+
+/// Starts `command` in a process group of its own and does not wait for it.
+pub fn in_background(command: &mut Command) -> Result<()> {
+    let mut child = command.process_group(0).spawn()?;
+    // Until its parent asks for it a child that ended is there as a zombie, and `alive` takes a killed drain for a
+    // running one. `submit --wait` and the MCP server are such parents.
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -509,15 +517,15 @@ fn spawn_detached(repo: &Repo, cmd: &str, cwd: &Path, envs: &[(&str, &str)], inp
     std::fs::write(&input_path, input)?;
     let log_path = logs.join(format!("{label}.log"));
     let log = File::create(&log_path)?;
-    Command::new("sh")
-        .args(["-c", cmd])
-        .current_dir(cwd)
-        .envs(envs.iter().copied())
-        .stdin(File::open(&input_path)?)
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+    in_background(
+        Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(cwd)
+            .envs(envs.iter().copied())
+            .stdin(File::open(&input_path)?)
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )?;
     Ok(log_path)
 }
 

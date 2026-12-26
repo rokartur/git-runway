@@ -382,14 +382,30 @@ fn a_killed_drain_leaves_nothing_to_repair() {
     let lab = lab("kill", "[[gate]]\nname = 'slow'\nrun = 'sleep 2'\n");
     let wt = task(&lab, "survivor", "s.txt", "s");
     runway(&wt, &["submit"]);
-    eventually("the drain to start", || runway(&lab.root, &["status"]).1["draining"] == true);
-    let lock: Value = serde_json::from_str(&git(&lab.root, &["show", "-s", "--format=%s", "refs/runway/drain"])).unwrap();
-    run(&lab.root, "kill", &["-KILL", &lock["pid"].to_string()], &[]);
+    kill_the_drain(&lab);
     eventually("the drain to die", || runway(&lab.root, &["status"]).1["draining"] == false);
 
     let (code, reply) = runway(&wt, &["wait"]);
     assert_eq!((code, reply["state"].as_str()), (0, Some("landed")), "{reply}");
     assert_eq!(commits_on_main(&lab), 2);
+}
+
+fn kill_the_drain(lab: &Lab) {
+    eventually("the drain to start", || runway(&lab.root, &["status"]).1["draining"] == true);
+    let lock: Value = serde_json::from_str(&git(&lab.root, &["show", "-s", "--format=%s", "refs/runway/drain"])).unwrap();
+    run(&lab.root, "kill", &["-KILL", &lock["pid"].to_string()], &[]);
+}
+
+#[test]
+fn whoever_started_a_drain_notices_that_it_was_killed() {
+    let lab = lab("zombie", "[[gate]]\nname = 'slow'\nrun = 'sleep 2'\n");
+    let wt = task(&lab, "survivor", "s.txt", "s");
+    // This process is the parent of the drain, and a killed child is there until its parent asks for it.
+    let waiting = std::thread::spawn(move || runway(&wt, &["submit", "--wait"]));
+    kill_the_drain(&lab);
+    eventually("the next drain to land it", || commits_on_main(&lab) == 2);
+    let (code, reply) = waiting.join().unwrap();
+    assert_eq!((code, reply["state"].as_str()), (0, Some("landed")), "{reply}");
 }
 
 #[test]
