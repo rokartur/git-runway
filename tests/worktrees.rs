@@ -8,6 +8,7 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, SystemTime};
 
 struct Lab {
     base: PathBuf,
@@ -188,10 +189,11 @@ fn whole_directories_are_cloned_in_one_call_and_only_when_every_file_fits() {
         assert_eq!(code, 0, "{reply}");
         trace
     };
-    // bin, and src/deep with all below it. The others hold a file for git: a filter or a name in quotes.
+    // src with all below it, and docs. Both have files that git writes itself over the clones.
+    write(&lab.root, "bin/untracked", "mine\n");
     for (place, envs, expected) in [
-        ("../a", &[][..], "2 directories and 6 files cloned"),
-        ("../b", &[("AIRFIELD_NO_BULK", "1")], "0 directories and 11 files cloned"),
+        ("../a", &[][..], "2 directories and 7 files cloned"),
+        ("../b", &[("AIRFIELD_NO_BULK", "1")], "0 directories and 15 files cloned"),
         ("../c", &[("AIRFIELD_NO_CLONE", "1")], "cloning is off"),
     ] {
         let trace = trace(place, envs);
@@ -201,6 +203,72 @@ fn whole_directories_are_cloned_in_one_call_and_only_when_every_file_fits() {
     for ours in ["a", "b", "c"] {
         assert_same_as_git(&lab.base.join(ours), &lab.base.join("by-git"));
     }
+}
+
+/// Makes the files an hour older than the index. Git reads a file again that is as new as the index.
+fn settle(lab: &Lab) {
+    for path in git(&lab.root, &["ls-files", "-z"]).split_terminator('\0').map(|path| lab.root.join(path)) {
+        if !path.is_symlink() {
+            set_time(&path, -3600);
+        }
+    }
+    git(&lab.root, &["update-index", "--refresh"]);
+}
+
+fn set_time(path: &Path, seconds: i64) {
+    let now = SystemTime::now();
+    let time = if seconds < 0 { now - Duration::from_secs(seconds.unsigned_abs()) } else { now + Duration::from_secs(seconds as u64) };
+    std::fs::File::open(path).unwrap().set_modified(time).unwrap();
+}
+
+#[test]
+fn a_clone_is_read_only_when_git_would_read_the_file_too() {
+    let lab = lab("trust");
+    if !clones(&lab) {
+        return;
+    }
+    settle(&lab);
+    let expect = |place: &str, text: &str| {
+        let (_, trace) = airfield(&lab.root, &["add", "--detach", place]);
+        assert!(trace.contains(text), "{place}: {trace}");
+    };
+    // The lab has a filter, and one that keeps the size of a file would not show.
+    expect("../filter", " 11 read");
+    git(&lab.root, &["config", "--remove-section", "filter.up"]);
+    expect("../settled", " 0 read");
+
+    // Another text of the same size and time, as `touch -r` leaves it: only the ctime tells.
+    let time = lab.root.join("src/a.rs").metadata().unwrap().modified().unwrap();
+    write(&lab.root, "src/a.rs", "x\n");
+    std::fs::File::open(lab.root.join("src/a.rs")).unwrap().set_modified(time).unwrap();
+    // Newer than the index: a second write in the same moment would not show.
+    set_time(&lab.root.join("src/b.rs"), 3600);
+    git(&lab.root, &["add", "src/b.rs"]);
+    expect("../doubts", " 2 read");
+    git(&lab.root, &["worktree", "add", "-q", "--detach", "../by-git"]);
+    assert_same_as_git(&lab.base.join("doubts"), &lab.base.join("by-git"));
+}
+
+#[test]
+fn attributes_come_from_the_commit_and_never_from_the_checkout_that_is_cloned() {
+    let lab = lab("stale");
+    std::fs::remove_file(lab.root.join("src/shout.up")).unwrap();
+    git(&lab.root, &["checkout", "-q", "src/shout.up"]);
+    settle(&lab);
+    write(&lab.root, ".gitattributes", "* text=auto\n");
+    git(&lab.root, &["commit", "-q", "-m", "no filter", ".gitattributes"]);
+    // Git does not write a file again when only its attributes change.
+    assert_eq!((read(lab.root.join("src/shout.up")).as_str(), git(&lab.root, &["status", "--porcelain"]).as_str()), ("LOUD\n", ""));
+    git(&lab.root, &["worktree", "add", "-q", "--detach", "../by-git"]);
+
+    let (_, trace) = airfield(&lab.root, &["add", "--detach", "../clean"]);
+    assert_same_as_git(&lab.base.join("clean"), &lab.base.join("by-git"));
+    assert!(!clones(&lab) || trace.contains("git checkout-index"), "{trace}");
+
+    write(&lab.root, ".gitattributes", "* text=auto\n*.rs filter=up\n");
+    std::fs::remove_file(lab.root.join("src/b.rs")).unwrap();
+    airfield(&lab.root, &["add", "--detach", "../edited"]);
+    assert_same_as_git(&lab.base.join("edited"), &lab.base.join("by-git"));
 }
 
 #[test]
@@ -458,9 +526,8 @@ fn an_included_directory_never_brings_other_worktrees_along() {
 #[test]
 fn a_warm_spare_is_taken_over_and_follows_its_branch() {
     let lab = lab("warm");
-    let clones = clones(&lab);
     git(&lab.root, &["config", "alias.unrelated", "!true"]);
-    let (reply, _) = airfield(&lab.root, &["warm", "main"]);
+    airfield(&lab.root, &["warm", "main"]);
     let spare = lab.root.join(".git/airfield/spare");
     let inode = |path: PathBuf| path.metadata().unwrap().ino();
     let ready = inode(spare.join("src/deep/c.rs"));
@@ -469,23 +536,29 @@ fn a_warm_spare_is_taken_over_and_follows_its_branch() {
     let (_, trace) = airfield(&lab.root, &["add", "-b", "first", "../first"]);
     git(&lab.root, &["worktree", "add", "-q", "--detach", "../by-git"]);
     assert_same_as_git(&lab.base.join("first"), &lab.base.join("by-git"));
-    if clones {
-        assert!(trace.contains("moved the files of the spare"), "{trace}");
-        assert_eq!(inode(lab.base.join("first/src/deep/c.rs")), ready);
-    }
+    assert!(trace.contains("moved the spare here"), "{trace}");
+    assert_eq!(inode(lab.base.join("first/src/deep/c.rs")), ready);
 
-    let ready_at = |commit: &str| {
+    let is_ready = || {
         let is_free = std::fs::File::open(spare.with_file_name("lock")).unwrap().try_lock().is_ok();
-        is_free && spare.join("src/a.rs").exists() && run(&spare, "git", &["rev-parse", "HEAD"], &[]).1 == commit
+        let at = std::fs::read_to_string(spare.with_file_name("ready")).unwrap_or_default();
+        is_free && at == git(&lab.root, &["rev-parse", "main"])
     };
-    eventually("the next spare", || ready_at(&git(&lab.root, &["rev-parse", "main"])));
+    eventually("the next spare", is_ready);
     git(&lab.root, &["commit", "-q", "--all", "-m", "next"]);
-    if reply["follows_branch"] == true {
-        eventually("the spare to follow main", || ready_at(&git(&lab.root, &["rev-parse", "main"])));
-    }
-    airfield(&lab.root, &["add", "-b", "second", "../second"]);
-    assert_eq!(read(lab.base.join("second/src/a.rs")), "dirty\n");
-    assert_eq!(git(&lab.base.join("second"), &["status", "--porcelain"]), "");
+    let (_, trace) = airfield(&lab.root, &["add", "-b", "second", "../second"]);
+    assert!(trace.contains("moved the spare here"), "{trace}");
+    git(&lab.root, &["worktree", "add", "-q", "--detach", "../next-by-git"]);
+    assert_same_as_git(&lab.base.join("second"), &lab.base.join("next-by-git"));
+    eventually("a spare that has caught up with main", is_ready);
+
+    // A run that was cut short leaves no note that the spare is ready.
+    std::fs::remove_file(spare.with_file_name("ready")).unwrap();
+    std::fs::remove_file(spare.join("src/b.rs")).unwrap();
+    let (_, trace) = airfield(&lab.root, &["add", "-b", "between", "../between"]);
+    assert!(!trace.contains("moved"), "{trace}");
+    assert_eq!(run(&lab.root, BIN, &["hook", "refill"], &[]).0, 0);
+    assert!(is_ready() && spare.join("src/b.rs").exists());
 
     airfield(&lab.root, &["cool"]);
     assert!(!spare.exists());
@@ -625,6 +698,41 @@ fn adopt_moves_all_or_nothing() {
 
     airfield(&lab.root, &adopt(&["../one"]));
     assert_eq!(paths(&lab), ["repo", "all/feat-x"]);
+}
+
+#[test]
+fn remove_takes_a_worktree_away_at_once_but_never_work() {
+    let lab = lab("remove");
+    let fix = lab.base.join("fix");
+    git(&lab.root, &["worktree", "add", "-q", "-b", "fix", "../fix"]);
+    let stays = |args: &[&str], why: &str| {
+        let (code, _, stderr) = run(&lab.root, BIN, args, &[]);
+        assert!(code != 0 && stderr.contains(why) && fix.join("README.md").exists(), "{args:?}: exit {code} {stderr}");
+    };
+    write(&fix, "src/deep/new", "untracked\n");
+    stays(&["remove", "../fix"], "contains modified or untracked files");
+    std::fs::remove_file(fix.join("src/deep/new")).unwrap();
+    // Git does not look at such a file, and the one that is missing does not make room for another.
+    git(&fix, &["update-index", "--assume-unchanged", "src/b.rs"]);
+    std::fs::rename(fix.join("src/b.rs"), fix.join("src/c.rs")).unwrap();
+    stays(&["remove", "../fix"], "contains modified or untracked files");
+    std::fs::rename(fix.join("src/c.rs"), fix.join("src/b.rs")).unwrap();
+    write(&fix, "src/a.rs", "z\n");
+    stays(&["remove", "../fix"], "contains modified or untracked files");
+    git(&fix, &["checkout", "-q", "src/a.rs"]);
+    git(&lab.root, &["worktree", "lock", "../fix"]);
+    stays(&["remove", "--force", "../fix"], "locked");
+    git(&lab.root, &["worktree", "unlock", "../fix"]);
+    git(&fix, &["worktree", "add", "-q", "--detach", "cache/inner"]);
+    stays(&["remove", "../fix"], "another worktree is in it");
+    git(&fix, &["worktree", "remove", "cache/inner"]);
+
+    write(&fix, "cache/mod/x", "ignored\n");
+    chmod(&fix.join("cache/mod"), 0o555);
+    assert_eq!(run(&lab.root, BIN, &["remove", "../fix"], &[]), (0, String::new(), String::new()));
+    assert!(!fix.exists() && !lab.root.join(".git/worktrees/fix").exists());
+    let trash = lab.root.join(".git/airfield/trash");
+    eventually("its files to be deleted", || trash.read_dir().unwrap().next().is_none());
 }
 
 #[test]

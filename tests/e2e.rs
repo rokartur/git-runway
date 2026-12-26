@@ -82,6 +82,21 @@ fn lands_a_branch_updates_the_checked_out_target_and_recycles_the_worktree() {
 }
 
 #[test]
+fn a_gate_starts_without_the_directories_and_files_of_the_run_before() {
+    let lab = lab("leftovers", "[[gate]]\nname = 'test'\nrun = 'test ! -e file && mkdir out && echo x > file'\n");
+    for name in ["one", "two"] {
+        let wt = task(&lab, name, &format!("{name}.txt"), "x");
+        let (code, reply) = runway(&wt, &["submit", "--wait"]);
+        assert_eq!((code, reply["state"].as_str()), (0, Some("landed")), "{name}: {reply}");
+    }
+    // Only the directory is left: git does not list it as untracked.
+    std::fs::remove_file(lab.root.join(".git/runway/verify/0/file")).unwrap();
+    let wt = task(&lab, "three", "three.txt", "x");
+    let (code, reply) = runway(&wt, &["submit", "--wait"]);
+    assert_eq!((code, reply["state"].as_str()), (0, Some("landed")), "{reply}");
+}
+
+#[test]
 fn isolates_the_culprit_in_parallel_and_lands_the_rest() {
     let lab = lab("culprit", &format!("jobs = 4\n{GATE}"));
     runway(&lab.root, &["pause"]);
@@ -647,6 +662,26 @@ fn the_fixer_repairs_a_failed_item_in_its_worktree() {
     idle(&lab);
     let (_, stats) = runway(&lab.root, &["stats"]);
     assert_eq!((stats["failed"].as_u64(), stats["landed"].as_u64()), (Some(1), Some(1)), "{stats}");
+}
+
+#[test]
+fn of_several_starts_of_one_task_the_first_keeps_its_branch() {
+    let lab = lab("same-task", GATE);
+    for round in 1..=5 {
+        let name = format!("same-{round}");
+        let replies: Vec<(i32, Value)> = std::thread::scope(|scope| {
+            let starts: Vec<_> = (0..4).map(|_| scope.spawn(|| runway(&lab.root, &["start", &name]))).collect();
+            starts.into_iter().map(|start| start.join().unwrap()).collect()
+        });
+        let wt = replies.iter().find(|(code, _)| *code == 0).unwrap_or_else(|| panic!("{replies:?}")).1["worktree"].as_str().unwrap();
+        for (code, reply) in &replies {
+            let taken = *code == 2 && reply["error"].as_str().unwrap().contains("already exists");
+            assert!(taken || reply["worktree"] == wt, "{reply}");
+        }
+        assert_eq!(git(Path::new(wt), &["branch", "--show-current"]), name);
+        assert_eq!(git(&lab.root, &["rev-parse", &name]), git(&lab.root, &["rev-parse", "main"]));
+        assert_eq!(git(&lab.root, &["for-each-ref", "refs/runway/wt"]).lines().count(), round);
+    }
 }
 
 #[test]

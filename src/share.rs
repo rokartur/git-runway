@@ -26,33 +26,175 @@ struct Dir<'a> {
     whole: bool,
 }
 
-/// Fills `wt`, which `git worktree add --no-checkout` made, with clones of the files that the nearest of
-/// `donors` has. Git writes what is left: every file that the index has no stat data for.
-/// The files of `spare` are moved instead, and true says that this happened.
-pub fn share(wt: &Path, head: &str, donors: &[PathBuf], spare: Option<&Path>) -> Result<bool> {
-    if disabled("CLONE") || !can_clone(wt) || converts(wt)? {
+/// Writes the files of HEAD, the commit `head`, into `wt`, which `git worktree add --no-checkout` made: clones of
+/// those that the nearest of `donors` has, and git writes the rest. The `settings` are those of `wt`.
+pub fn fill(wt: &Path, head: &str, donors: &[PathBuf], settings: &str) -> Result<()> {
+    let left = if converts(settings) || disabled("CLONE") || !can_clone(wt) {
         trace("git checks out every file: cloning is off, or this filesystem or config does not allow it");
-        return Ok(false);
-    }
-    git::git(wt, &["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "read-tree", "HEAD"])?;
-    let index_file = git_dir(wt)?.join("index");
-    let mut index = Index::read(&index_file, head.len() / 2)?;
-    let Some((donor, same)) = nearest(&index, donors, head.len() / 2) else { return Ok(false) };
-    // Git writes an unchanged file in another form when its attributes changed: such a spare is only cloned from.
-    let same_attributes = || git::run(donor, &["diff", "--quiet", "HEAD", head, "--", ":(glob)**/.gitattributes"], &[], None).is_ok_and(|out| out.ok());
-    if Some(donor) == spare && same_attributes() {
-        take(donor, wt)?;
-        trace("moved the files of the spare");
-        return Ok(true);
-    }
+        None
+    } else {
+        clone_files(wt, head.len() / 2, donors, settings).unwrap_or_else(|error| {
+            trace(&format!("cloning stopped, git writes the rest: {error:#}"));
+            None
+        })
+    };
+    ensure!(!interrupted(), "interrupted");
+    let Some(left) = left else {
+        git::git(wt, &["reset", "--quiet", "--hard", "--no-recurse-submodules"])?;
+        trace("git reset --hard");
+        return Ok(());
+    };
+    // `git reset` would read every tree of the commit again first.
+    let out = git::run(wt, &["checkout-index", "--quiet", "--force", "--index", "-z", "--stdin"], &[], Some(&left))?;
+    ensure!(out.ok(), "git checkout-index failed: {}", out.stderr.trim());
+    trace("git checkout-index");
+    Ok(())
+}
 
-    let converted = converted(wt)?;
+/// Returns the paths that are left for `git checkout-index`, with NULs between them. None: `git reset` has to
+/// write what the index has no stat data for.
+fn clone_files(wt: &Path, id_len: usize, donors: &[PathBuf], settings: &str) -> Result<Option<String>> {
+    git::git(wt, &["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "read-tree", "HEAD"])?;
+    trace("git read-tree");
+    let converted = std::thread::spawn({
+        let wt = wt.to_path_buf();
+        move || converted(&wt)
+    });
+    let index_file = git_dir(wt)?.join("index");
+    let mut index = Index::read(&index_file, id_len)?;
+    let Some((donor, theirs)) = nearest(&index, donors, id_len) else { return Ok(None) };
+    let found = index.find_in(&theirs);
     let entries = &index.entries;
-    let fit = parallel(entries.len(), |at| {
+    let fit = parallel(entries.len(), |at| found[at].is_some() && is_plain(&donor.join(&entries[at].path), entries[at].mode));
+
+    let (dirs, home) = directories(entries, &fit, donor)?;
+
+    let mut jobs = vec![];
+    for dir in dirs.iter().skip(1).filter(|dir| !dirs[dir.parent].whole) {
+        if dir.whole {
+            jobs.push(dir.path);
+        } else {
+            std::fs::create_dir(wt.join(dir.path))?;
+        }
+    }
+    let whole_dirs = jobs.len();
+    let single = |at: &usize| fit[*at] && entries[*at].mode != SYMLINK && !dirs[home[*at]].whole;
+    jobs.extend((0..entries.len()).filter(single).map(|at| entries[at].path.as_path()));
+    // Before the first clone: git prefers a .gitattributes on the disk, and the donor's may be edited.
+    let converted = converted.join().expect("a worker panicked")?;
+    trace("compared with the nearest checkout");
+
+    let ids: String = (0..entries.len()).filter(|at| fit[*at]).flat_map(|at| [hex(&entries[at].id), "\n".into()]).collect();
+    let sizes = std::thread::scope(|scope| {
+        let sizes = scope.spawn(|| sizes(wt, &ids));
+        parallel(jobs.len(), |at| {
+            if !interrupted() {
+                // A clone that failed is a file for git to write.
+                let _ = clone(&donor.join(jobs[at]), &wt.join(jobs[at]));
+            }
+        });
+        sizes.join().expect("a worker panicked")
+    });
+    ensure!(!interrupted(), "interrupted");
+    let mut sizes = sizes.into_iter();
+    let sizes: Vec<Option<u64>> = fit.iter().map(|fit| if *fit { sizes.next()? } else { None }).collect();
+    trace("cloned");
+
+    let dir_mode = new_dir_mode(wt)?;
+    parallel(dirs.len(), |at| {
+        let dir = wt.join(dirs[at].path);
+        let Some(meta) = dir.symlink_metadata().ok().filter(|_| dirs[at].whole) else { return };
+        if meta.nlink() != dirs[at].tracked + 2 {
+            // Something appeared in the donor after the look at it above.
+            let _ = std::fs::remove_dir_all(&dir);
+        } else {
+            let _ = with_mode(&dir, meta, dir_mode);
+        }
+    });
+    // Other line endings change the size of a file, and so does LFS. Any other filter may keep it.
+    let size_tells = !settings.lines().any(|line| line.starts_with("filter.") && !line.starts_with("filter.lfs."));
+    let clones = parallel(entries.len(), |at| {
         let entry = &entries[at];
-        same[at] && !converted.contains(&entry.path) && is_plain(&donor.join(&entry.path), entry)
+        let path = wt.join(&entry.path);
+        let meta = path.symlink_metadata().ok().filter(|meta| fit[at] && meta.is_file() && !converted.contains(&entry.path))?;
+        let mode = if entry.mode == PROGRAM { 0o777 } else { 0o666 };
+        let meta = with_mode(&path, meta, mode & dir_mode).ok()?;
+        // After the clone: a file that is still as git recorded it was so while it was cloned. With the size of the
+        // blob it also has its bytes: git did not convert them when it wrote the file.
+        let now = donor.join(&entry.path).symlink_metadata().ok()?;
+        Some((meta, size_tells && sizes[at] == Some(now.len()) && theirs.vouches_for(found[at]?, &now)))
     });
 
+    // The others are read. Their stat data is older than the hash: a write in between shows up as a change.
+    let unsure = (0..entries.len()).filter(|at| matches!(clones[*at], Some((_, false))));
+    let (unsure, paths): (Vec<usize>, Vec<&str>) = unsure.filter_map(|at| Some((at, for_hash_object(&entries[at].path)?))).unzip();
+    let mut good: Vec<bool> = clones.iter().map(|clone| matches!(clone, Some((_, true)))).collect();
+    for (at, id) in unsure.into_iter().zip(hashes(wt, &paths)) {
+        good[at] = id == Some(hex(&entries[at].id));
+    }
+    trace(&format!(
+        "{} of {} files from {}: {whole_dirs} directories and {} files cloned, {} read",
+        good.iter().filter(|good| **good).count(),
+        entries.len(),
+        donor.display(),
+        jobs.len() - whole_dirs,
+        paths.len(),
+    ));
+    let left: Option<Vec<&str>> = (0..entries.len()).filter(|at| !good[*at]).map(|at| entries[at].path.to_str()).collect();
+    // A `checkout-index` takes the attributes from the disk, which are wrong until it has written them. Git LFS
+    // downloads its files one by one for it, and all at once for a `git reset`.
+    let is_plain = |paths: &Vec<&str>| converted.is_empty() && !paths.iter().any(|path| path.ends_with(".gitattributes"));
+    let left = left.filter(is_plain).map(|paths| paths.join("\0"));
+    for at in (0..good.len()).filter(|at| good[*at]) {
+        index.record(at, &clones[at].as_ref().unwrap().0);
+    }
+    index.save(&index_file)?;
+    Ok(left)
+}
+
+/// The settings of `wt` that change how it is checked out, and its directory for hooks: a line for each.
+pub fn settings(wt: &Path) -> Result<String> {
+    let names = r"^(core\.(autocrlf|eol|sparsecheckout|hookspath)$|filter\.)";
+    Ok(git::run(wt, &["config", "--type=bool-or-str", "--get-regexp", names], &[], None)?.stdout)
+}
+
+/// Whether the settings change line endings on checkout or leave files out of it.
+pub fn converts(settings: &str) -> bool {
+    // The last value of a key is the one that counts.
+    let set: HashMap<&str, &str> = settings.lines().filter_map(|line| line.split_once(' ')).collect();
+    let is = |key: &str, value: &str| set.get(key).is_some_and(|set| set.eq_ignore_ascii_case(value));
+    is("core.autocrlf", "true") || is("core.eol", "crlf") || is("core.sparsecheckout", "true")
+}
+
+/// The files that an attribute makes git change on checkout. Git reads the attributes from the index of `wt`.
+fn converted(wt: &Path) -> Result<HashSet<PathBuf>> {
+    let as_stored = ":(exclude,attr:!filter !ident !working-tree-encoding !eol)";
+    let with_lf = ":(exclude,attr:!filter !ident !working-tree-encoding eol=lf)";
+    let out = git::git(wt, &["ls-files", "-z", "--", as_stored, with_lf])?;
+    Ok(out.split_terminator('\0').map(PathBuf::from).collect())
+}
+
+/// The size of each blob in `ids`.
+fn sizes(wt: &Path, ids: &str) -> Vec<Option<u64>> {
+    let out = git::run(wt, &["cat-file", "--batch-check=%(objectsize)", "--buffer"], &[], Some(ids));
+    out.map_or_else(|_| vec![], |out| out.stdout.lines().map(|size| size.parse().ok()).collect())
+}
+
+/// The donor with the most files that `index` wants, the first of equals, and its index.
+pub fn nearest<'a>(index: &Index, donors: &'a [PathBuf], id_len: usize) -> Option<(&'a Path, Index)> {
+    let read = |at: usize| Index::read(&git_dir(donors.get(at)?).ok()?.join("index"), id_len).ok();
+    let missing = |at: usize| Some((index.find_in(&read(at)?).iter().filter(|found| found.is_none()).count(), at));
+    let (_, best) = match missing(0) {
+        // Most often the first has every file, and the others are not worth reading.
+        Some((0, first)) => (0, first),
+        _ => parallel(donors.len(), missing).into_iter().flatten().min()?,
+    };
+    Some((donors[best].as_path(), read(best)?))
+}
+
+/// The directories of the entries, and for each entry the place of its own in that list. Those with a tracked file
+/// that does not `fit` below them, or with anything untracked, are not cloned as a whole.
+fn directories<'a>(entries: &'a [Entry], fit: &[bool], donor: &Path) -> Result<(Vec<Dir<'a>>, Vec<usize>)> {
     let mut dirs = vec![];
     let mut known = HashMap::new();
     let mut home = vec![];
@@ -79,99 +221,7 @@ pub fn share(wt: &Path, head: &str, donors: &[PathBuf], spare: Option<&Path>) ->
             dirs[parent].whole = false;
         }
     }
-
-    let mut jobs = vec![];
-    for dir in dirs.iter().skip(1).filter(|dir| !dirs[dir.parent].whole) {
-        if dir.whole {
-            jobs.push(dir.path);
-        } else {
-            std::fs::create_dir(wt.join(dir.path))?;
-        }
-    }
-    let whole_dirs = jobs.len();
-    let single = |at: &usize| fit[*at] && entries[*at].mode != SYMLINK && !dirs[home[*at]].whole;
-    jobs.extend((0..entries.len()).filter(single).map(|at| entries[at].path.as_path()));
-    parallel(jobs.len(), |at| {
-        if !interrupted() {
-            // A clone that failed is a file for git to write.
-            let _ = clone(&donor.join(jobs[at]), &wt.join(jobs[at]));
-        }
-    });
-    ensure!(!interrupted(), "interrupted");
-
-    let dir_mode = new_dir_mode(wt)?;
-    parallel(dirs.len(), |at| {
-        let dir = wt.join(dirs[at].path);
-        let Some(meta) = dir.symlink_metadata().ok().filter(|_| dirs[at].whole) else { return };
-        if meta.nlink() != dirs[at].tracked + 2 {
-            // Something appeared in the donor after the look at it above.
-            let _ = std::fs::remove_dir_all(&dir);
-        } else {
-            let _ = with_mode(&dir, meta, dir_mode);
-        }
-    });
-    let stats = parallel(entries.len(), |at| {
-        let mode = if entries[at].mode == PROGRAM { 0o777 } else { 0o666 };
-        let path = wt.join(&entries[at].path);
-        let meta = path.symlink_metadata().ok().filter(|meta| fit[at] && meta.is_file())?;
-        with_mode(&path, meta, mode & dir_mode).ok()
-    });
-
-    // The stat data is older than the hash: a write in between shows up as a change.
-    let (cloned, paths): (Vec<usize>, Vec<&str>) = (0..entries.len())
-        .filter(|at| stats[*at].is_some())
-        .filter_map(|at| Some((at, entries[at].path.to_str()?)))
-        .unzip();
-    let ids = hashes(wt, &paths);
-    let verified: Vec<usize> = cloned.into_iter().zip(ids).filter(|(at, id)| *id == Some(hex(&entries[*at].id))).map(|(at, _)| at).collect();
-    let (count, total) = (verified.len(), entries.len());
-    trace(&format!(
-        "{count} of {total} files from {}: {whole_dirs} directories and {} files cloned",
-        donor.display(),
-        jobs.len() - whole_dirs,
-    ));
-    for at in verified {
-        index.record(at, stats[at].as_ref().unwrap());
-    }
-    index.save(&index_file)?;
-    Ok(false)
-}
-
-/// Whether the config changes line endings on checkout or leaves files out of it.
-fn converts(wt: &Path) -> Result<bool> {
-    let query = ["config", "--type=bool-or-str", "--get-regexp", r"^core\.(autocrlf|eol|sparsecheckout)$"];
-    let out = git::run(wt, &query, &[], None)?.stdout.to_lowercase();
-    // The last value of a key is the one that counts.
-    let set: HashMap<&str, &str> = out.lines().filter_map(|line| line.split_once(' ')).collect();
-    let is = |key: &str, value: &str| set.get(key) == Some(&value);
-    Ok(is("core.autocrlf", "true") || is("core.eol", "crlf") || is("core.sparsecheckout", "true"))
-}
-
-/// The files that an attribute makes git change on checkout. Git reads the attributes from the index of `wt`.
-fn converted(wt: &Path) -> Result<HashSet<PathBuf>> {
-    let as_stored = ":(exclude,attr:!filter !ident !working-tree-encoding !eol)";
-    let with_lf = ":(exclude,attr:!filter !ident !working-tree-encoding eol=lf)";
-    let out = git::git(wt, &["ls-files", "-z", "--", as_stored, with_lf])?;
-    Ok(out.split('\0').map(PathBuf::from).collect())
-}
-
-/// The donor with the most files that `index` wants, the first of equals, and for each entry whether it has it.
-pub fn nearest<'a>(index: &Index, donors: &'a [PathBuf], id_len: usize) -> Option<(&'a Path, Vec<bool>)> {
-    let found = parallel(donors.len(), |at| Some(index.shared_with(&Index::read(&git_dir(&donors[at]).ok()?.join("index"), id_len).ok()?)));
-    let known = donors.iter().zip(found).filter_map(|(donor, same)| Some((donor.as_path(), same?)));
-    known.min_by_key(|(_, same)| same.iter().filter(|same| !**same).count())
-}
-
-/// Moves the files of `from` into `wt`, then its index, which describes them. A rename keeps their stat data.
-fn take(from: &Path, wt: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        if entry.file_name() != ".git" {
-            std::fs::rename(entry.path(), wt.join(entry.file_name()))?;
-        }
-    }
-    std::fs::rename(git_dir(from)?.join("index"), git_dir(wt)?.join("index"))?;
-    Ok(())
+    Ok((dirs, home))
 }
 
 /// The place of `path` in `dirs`. Adds it and the directories above it, which come first.
@@ -189,18 +239,21 @@ fn directory<'a>(path: &'a Path, dirs: &mut Vec<Dir<'a>>, known: &mut HashMap<&'
     dirs.len() - 1
 }
 
-/// Whether the file on disk is of the kind the entry names, and a name that `git hash-object` can be given.
-fn is_plain(path: &Path, entry: &Entry) -> bool {
-    let named = entry.path.to_str().is_some_and(|name| !name.starts_with('"') && !name.contains(['\n', '\r']));
-    named
-        && path.symlink_metadata().is_ok_and(|meta| {
-            let kind = match entry.mode {
-                FILE | PROGRAM => meta.is_file(),
-                SYMLINK => meta.is_symlink(),
-                _ => false,
-            };
-            kind && flags(&meta) == 0
-        })
+/// Whether the file on disk is of the kind that git means by `mode`.
+fn is_plain(path: &Path, mode: u32) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| {
+        let kind = match mode {
+            FILE | PROGRAM => meta.is_file(),
+            SYMLINK => meta.is_symlink(),
+            _ => false,
+        };
+        kind && flags(&meta) == 0
+    })
+}
+
+/// The path, if it is one that `git hash-object` reads as it is from a line.
+fn for_hash_object(path: &Path) -> Option<&str> {
+    path.to_str().filter(|name| !name.starts_with('"') && !name.contains(['\n', '\r']))
 }
 
 /// BSD flags. A clone keeps them, and a locked file could not be replaced or removed.
@@ -260,7 +313,7 @@ fn can_clone(wt: &Path) -> bool {
 }
 
 /// The object id of each file's bytes, from several `git hash-object` at once. None: git could not read it.
-pub fn hashes(wt: &Path, paths: &[&str]) -> Vec<Option<String>> {
+fn hashes(wt: &Path, paths: &[&str]) -> Vec<Option<String>> {
     let jobs = threads().min(paths.len().div_ceil(100));
     let found = parallel(jobs, |job| {
         let input: String = paths.iter().skip(job).step_by(jobs).flat_map(|path| [*path, "\n"]).collect();
@@ -275,7 +328,7 @@ pub fn hashes(wt: &Path, paths: &[&str]) -> Vec<Option<String>> {
     ids
 }
 
-pub fn hex(id: &[u8]) -> String {
+fn hex(id: &[u8]) -> String {
     id.iter().flat_map(|byte| [byte >> 4, byte & 15]).map(|digit| char::from_digit(digit.into(), 16).unwrap()).collect()
 }
 

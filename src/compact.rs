@@ -15,16 +15,16 @@ use std::path::{Path, PathBuf};
 pub fn compact(repo: &Repo, path: &Path, yes: bool) -> Result<Value> {
     let wt = Repo::discover(path)?;
     ensure!(wt.common == repo.common, "{} is a worktree of another repository", wt.root.display());
-    let id_len = wt.git(&["rev-parse", "HEAD"])?.len() / 2;
+    let id_len = wt.head.as_ref().context("there is no commit yet")?.len() / 2;
     let index = Index::read(&git_dir(&wt.root)?.join("index"), id_len)?;
     let donors: Vec<PathBuf> = git::worktrees(repo)?.into_iter().map(|other| other.path).filter(|path| *path != wt.root).collect();
-    let (donor, same) = nearest(&index, &donors, id_len).context("there is no other checkout to share files with")?;
+    let (donor, theirs) = nearest(&index, &donors, id_len).context("there is no other checkout to share files with")?;
 
     let tracked: Vec<&Path> = index
         .entries
         .iter()
-        .zip(same)
-        .filter(|(entry, same)| *same && matches!(entry.mode, FILE | PROGRAM))
+        .zip(index.find_in(&theirs))
+        .filter(|(entry, found)| found.is_some() && matches!(entry.mode, FILE | PROGRAM))
         .map(|(entry, _)| entry.path.as_path())
         .collect();
     let sizes = parallel(tracked.len(), |at| unshared(&donor.join(tracked[at]), &wt.root.join(tracked[at])));

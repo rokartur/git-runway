@@ -1,7 +1,8 @@
 ------------------------------- MODULE Lease -------------------------------
 \* Worktree leases: refs/runway/wt/<slot> and the task branch checked out there (src/wt.rs).
-\* Not modelled: uncommitted files, two agents that start the same task at once (git lets
-\* one of them create the branch), and a commit between busy and free, one step here.
+\* Not modelled: uncommitted files, and two agents that start the same task at once (git lets
+\* one of them create the branch). Busy and free are one step, as in the code: free deletes
+\* the branch only at the commit that the check saw.
 EXTENDS Naturals
 
 CONSTANTS

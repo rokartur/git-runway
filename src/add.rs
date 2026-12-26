@@ -1,10 +1,9 @@
-use crate::git::{self, Repo};
-use crate::share::{share, trace};
-use crate::{include, spare};
+use crate::git::{self, Repo, Worktree};
+use crate::share::{self, trace};
+use crate::{hook, include, spare};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -43,7 +42,7 @@ pub struct Request {
 pub fn add(repo: &Repo, args: &[String]) -> Result<Option<Value>> {
     let Some((mut request, branch)) = parse(args)? else { return Ok(None) };
     // Without any commit git makes a branch without one, as with `--orphan`.
-    if request.commit.is_none() && !repo.try_git(&["rev-parse", "--verify", "--quiet", "HEAD"])?.ok() {
+    if request.commit.is_none() && repo.head.is_none() {
         return Ok(None);
     }
     if request.place.as_os_str().is_empty() {
@@ -54,18 +53,17 @@ pub fn add(repo: &Repo, args: &[String]) -> Result<Option<Value>> {
     ensure!(!occupied, "{} already exists", request.place.display());
     let source = source(repo)?;
     request.include = include::check(&source, &request.include)?;
-    request.include.extend(include::listed(&source)?);
+    request.include.extend(include::listed(repo, &source)?);
     request.include.sort();
     request.include.dedup();
 
     watch_signals()?;
-    let skipped = create(repo, &request)?;
-    let wt = request.place.canonicalize()?;
+    let (wt, skipped) = create(repo, &request)?;
     Ok(Some(json!({
-        "worktree": wt,
-        "branch": git::current_branch(&wt)?,
+        "worktree": wt.path,
+        "branch": wt.branch,
         "skipped": skipped.iter().map(|(path, why)| json!({ "path": path, "why": why })).collect::<Vec<_>>(),
-        "next": [format!("cd {}", wt.display())],
+        "next": [format!("cd {}", wt.path.display())],
     })))
 }
 
@@ -117,20 +115,7 @@ fn parse(args: &[String]) -> Result<Option<(Request, Option<String>)>> {
 
 /// Runs `git worktree <args>` as it is.
 pub fn pass_to_git(args: &[String]) -> Result<i32> {
-    let here = Path::new(".");
-    let registered = || git::worktrees(&Repo::discover_bare(here)?);
-    let before = if args[0] == "remove" { registered()? } else { vec![] };
-    let code = git::show(here, &[&["worktree".to_string()], args].concat())?;
-    if code == 0 || before.is_empty() {
-        return Ok(code);
-    }
-    // Git forgets a worktree also when it could not delete all of it: macOS refuses paths above 1024 bytes.
-    // The rest is deleted here, unless another worktree is in it.
-    let after = registered()?;
-    let gone: Vec<&git::Worktree> = before.iter().filter(|wt| wt.path.exists() && !after.iter().any(|left| left.path.starts_with(&wt.path))).collect();
-    let [wt] = gone[..] else { return Ok(code) };
-    std::fs::remove_dir_all(&wt.path).with_context(|| format!("cannot delete the rest of {}", wt.path.display()))?;
-    Ok(0)
+    git::show(Path::new("."), &[&["worktree".to_string()], args].concat())
 }
 
 fn default_place(repo: &Repo, branch: &str) -> Result<PathBuf> {
@@ -154,12 +139,11 @@ pub fn source(repo: &Repo) -> Result<PathBuf> {
 }
 
 /// Makes the worktree as `git worktree add` does, but with clones of the files that another checkout has.
-/// Returns the ignored files it left out, each with the reason.
-pub fn create(repo: &Repo, request: &Request) -> Result<Vec<(String, String)>> {
+/// Also returns the ignored files it left out, each with the reason.
+pub fn create(repo: &Repo, request: &Request) -> Result<(Worktree, Vec<(String, String)>)> {
     let source = source(repo)?;
-    let checkouts: Vec<PathBuf> = git::worktrees(repo)?.into_iter().map(|wt| wt.path).collect();
-    let hooks = repo.try_git(&["config", "--type=path", "--get", "core.hooksPath"])?.stdout;
-    let hold = spare::hold(repo);
+    // The spare becomes the directory of the worktree, but not in the place of one that somebody made.
+    let spare = if request.sparse.is_empty() && !request.place.exists() { spare::hold(repo) } else { None };
 
     let mut args = vec!["worktree", "add", "--no-checkout"];
     args.extend(request.options.iter().map(String::as_str));
@@ -168,57 +152,63 @@ pub fn create(repo: &Repo, request: &Request) -> Result<Vec<(String, String)>> {
     repo.git(&args)?;
     trace("git worktree add --no-checkout");
     forget_caller()?;
-    let wt = Repo::discover(&request.place)?;
-    let head = wt.git(&["rev-parse", "HEAD"])?;
+    let place = request.place.canonicalize()?;
+    let (made, others): (Vec<_>, Vec<_>) = git::worktrees(repo)?.into_iter().partition(|wt| wt.path == place);
+    let made = made.into_iter().next().with_context(|| format!("git does not list {}", place.display()))?;
+    let wt = Repo::at(place, repo.common.clone());
 
-    let filled = fill(&wt, &head, &source, checkouts, &request.sparse, hold).and_then(|()| include::place(&wt, &source, &wt.root, &request.include));
+    let fill = || -> Result<(String, Vec<(String, String)>)> {
+        if !request.sparse.is_empty() {
+            let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
+            args.extend(request.sparse.iter().map(String::as_str));
+            wt.git(&args)?;
+        }
+        let settings = share::settings(&wt.root)?;
+        let taken = match &spare {
+            Some((_, at)) if !share::converts(&settings) => spare::take(&wt, at, &made.head)?,
+            _ => false,
+        };
+        if !taken {
+            let mut donors: Vec<PathBuf> = others.into_iter().map(|wt| wt.path).filter(|path| spare.is_some() || *path != spare::path(repo)).collect();
+            // The first of equally near donors is the one that is used.
+            donors.sort_by_key(|path| *path != source);
+            share::fill(&wt.root, &made.head, &donors, &settings)?;
+        }
+        Ok((settings, include::place(&wt, &source, &wt.root, &request.include)?))
+    };
+    let filled = fill();
+    if spare.is_some() {
+        // It is gone, or its branch may have moved on.
+        hook::in_background(repo, "refill")?;
+    }
     if filled.is_err() || interrupted() {
         // What went wrong matters more than a failed removal.
         let _ = git::git(&wt.common, &["worktree", "remove", "--force", "--force", &wt.root.to_string_lossy()]);
         filled?;
         bail!("interrupted: {} is removed", wt.root.display());
     }
+    let (settings, skipped) = filled?;
 
     // A relative path, as husky sets it, is one in the checkout that the command runs in.
-    let hooks_path = format!("core.hooksPath={}", source.join(hooks.trim_end()).display());
+    let hooks = if settings.contains("core.hookspath ") { wt.git(&["config", "--type=path", "--get", "core.hooksPath"])? } else { String::new() };
+    let hooks_path = format!("core.hooksPath={}", source.join(&hooks).display());
     let mut args = if hooks.is_empty() { vec![] } else { vec!["-c", &hooks_path] };
-    let none = "0".repeat(head.len());
-    args.extend(["hook", "run", "--ignore-missing", "post-checkout", "--", &none, &head, "1"]);
+    let none = "0".repeat(made.head.len());
+    args.extend(["hook", "run", "--ignore-missing", "post-checkout", "--", &none, &made.head, "1"]);
     let code = git::show(&wt.root, &args)?;
     ensure!(code == 0, "{} is ready, but the post-checkout hook failed with exit code {code}", wt.root.display());
-    filled
-}
-
-fn fill(wt: &Repo, head: &str, source: &Path, mut donors: Vec<PathBuf>, sparse: &[String], hold: Option<File>) -> Result<()> {
-    if !sparse.is_empty() {
-        let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
-        args.extend(sparse.iter().map(String::as_str));
-        wt.git(&args)?;
-    }
-    let spare = spare::path(wt);
-    donors.retain(|path| *path != spare);
-    // The first of equally near donors is the one that is used.
-    donors.sort_by_key(|path| path != source);
-    if hold.is_some() {
-        donors.insert(0, spare.clone());
-    }
-    let shared = share(&wt.root, head, &donors, hold.as_ref().map(|_| spare.as_path()));
-    if let Err(error) = &shared {
-        trace(&format!("cloning stopped, git writes the rest: {error:#}"));
-    }
-    if !interrupted() {
-        wt.git(&["reset", "--quiet", "--hard", "--no-recurse-submodules"])?;
-        trace("git reset --hard");
-    }
-    if let Some(hold) = hold.filter(|_| !matches!(shared, Ok(false))) {
-        spare::replace(wt, hold)?;
-    }
-    Ok(())
+    trace("post-checkout hook");
+    Ok((made, skipped))
 }
 
 /// Inside a hook or an alias git names its repository and index in variables. With those the commands for
-/// the new worktree would reset the checkout they came from.
-fn forget_caller() -> Result<()> {
+/// another worktree would act on the checkout they came from.
+pub fn forget_caller() -> Result<()> {
+    // `git airfield` itself sets only this one.
+    let is_git = |name: &std::ffi::OsStr| name.as_encoded_bytes().starts_with(b"GIT_") && name != "GIT_EXEC_PATH";
+    if !std::env::vars_os().any(|(name, _)| is_git(&name)) {
+        return Ok(());
+    }
     let names = git::git(Path::new("."), &["rev-parse", "--local-env-vars"])?;
     for name in names.lines().filter(|name| !name.starts_with("GIT_CONFIG")) {
         std::env::remove_var(name);

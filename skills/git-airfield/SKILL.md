@@ -10,6 +10,7 @@ For a repo with a `.runway.toml` skip this: its worktrees come from `git airfiel
 1. `git airfield add -b <branch> [<path> [<commit>]]` takes the options of `git worktree add`. The `worktree` in the reply is where to work. Without a path it is next to the main checkout.
 2. `skipped` in the reply names the ignored files that did not come along, and why. A file that is missing for good belongs in `.worktreeinclude`; for this one time add `--include <path>`.
 3. `git airfield remove <path>` when the work is merged. It refuses when there are changes: report that, do not force it.
+4. In a big repo offer the user `git airfield warm <branch>`: it keeps a spare checkout of that branch, and the next `add` takes it over in 0.1 s.
 
 `git airfield adopt` and `git airfield compact` move or replace files in worktrees that others may be using. Without `--yes` they only show what they would do: show that to the user and ask.
 

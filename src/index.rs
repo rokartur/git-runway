@@ -1,20 +1,23 @@
 use anyhow::{ensure, Context, Result};
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// Every entry starts with ctime, mtime, dev, inode, mode, uid, gid and size, then the object id.
 const STAT_LEN: usize = 40;
+const DEVICE: usize = 16;
 
 /// The index file of a worktree: the files git tracks, and the stat data by which it sees a change.
 pub struct Index {
     pub entries: Vec<Entry>,
     bytes: Vec<u8>,
     id_len: usize,
+    /// When git wrote it, in seconds.
+    written: u64,
 }
 
 pub struct Entry {
@@ -27,7 +30,10 @@ pub struct Entry {
 impl Index {
     /// `id_len` is the length of an object id in bytes: 20, or 32 in a SHA-256 repository.
     pub fn read(file: &Path, id_len: usize) -> Result<Index> {
-        let bytes = std::fs::read(file).with_context(|| format!("no index at {}", file.display()))?;
+        let mut open = File::open(file).with_context(|| format!("no index at {}", file.display()))?;
+        let written = open.metadata()?.modified()?.duration_since(UNIX_EPOCH)?.as_secs();
+        let mut bytes = vec![];
+        open.read_to_end(&mut bytes)?;
         let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
         ensure!(bytes.len() >= 12 + id_len && bytes.starts_with(b"DIRC"), "{} is not an index", file.display());
         let version = number(4);
@@ -63,38 +69,42 @@ impl Index {
             ensure!(!bytes[at].is_ascii_lowercase(), "a split or sparse index");
             at += 8 + number(at + 4) as usize;
         }
-        Ok(Index { entries, bytes, id_len })
+        Ok(Index { entries, bytes, id_len, written })
     }
 
-    /// For every entry, whether `other` has the same file at the same path.
-    pub fn shared_with(&self, other: &Index) -> Vec<bool> {
-        let others: HashMap<&Path, &Entry> = other.entries.iter().map(|entry| (entry.path.as_path(), entry)).collect();
-        let same = |entry: &Entry| others.get(entry.path.as_path()).is_some_and(|other| other.id == entry.id && other.mode == entry.mode);
-        self.entries.iter().map(same).collect()
+    /// For every entry, where `other` has the same file at the same path. Git keeps both sorted by path.
+    pub fn find_in(&self, other: &Index) -> Vec<Option<usize>> {
+        let mut at = 0;
+        let find = |entry: &Entry| {
+            while other.entries.get(at).is_some_and(|theirs| theirs.path.as_os_str() < entry.path.as_os_str()) {
+                at += 1;
+            }
+            let theirs = other.entries.get(at)?;
+            (theirs.path == entry.path && theirs.id == entry.id && theirs.mode == entry.mode).then_some(at)
+        };
+        self.entries.iter().map(find).collect()
+    }
+
+    /// Whether git, by its own rule, takes a file with this `lstat` as unchanged without reading it.
+    /// Not when the file and the index are from the same second: a later write may not show in the times.
+    pub fn vouches_for(&self, entry: usize, meta: &Metadata) -> bool {
+        let at = self.entries[entry].at;
+        // Git leaves out the device too: its number can change with a restart.
+        let same = |(offset, value): (usize, u32)| offset == DEVICE || self.bytes[at + offset..at + offset + 4] == value.to_be_bytes();
+        (meta.mtime() as u64) < self.written && stat_fields(meta).into_iter().all(same)
     }
 
     /// Stores the `lstat` of an entry's file, so that git takes the file as checked out.
     pub fn record(&mut self, entry: usize, meta: &Metadata) {
         let at = self.entries[entry].at;
-        let fields = [
-            (0, meta.ctime() as u32),
-            (4, meta.ctime_nsec() as u32),
-            (8, meta.mtime() as u32),
-            (12, meta.mtime_nsec() as u32),
-            (16, meta.dev() as u32),
-            (20, meta.ino() as u32),
-            (28, meta.uid()),
-            (32, meta.gid()),
-            (36, meta.size() as u32),
-        ];
-        for (offset, value) in fields {
+        for (offset, value) in stat_fields(meta) {
             self.bytes[at + offset..at + offset + 4].copy_from_slice(&value.to_be_bytes());
         }
     }
 
     /// Writes the index back through `index.lock`, as git does.
     pub fn save(mut self, file: &Path) -> Result<()> {
-        // A zero checksum means "not computed". The `git reset --hard` that follows writes a real one.
+        // A zero checksum means "not computed". The git command that follows writes a real one.
         let end = self.bytes.len() - self.id_len;
         self.bytes[end..].fill(0);
         let lock = file.with_extension("lock");
@@ -105,6 +115,21 @@ impl Index {
         }
         Ok(saved?)
     }
+}
+
+/// The `lstat` of a file as an entry stores it: the offset in the entry and the value.
+fn stat_fields(meta: &Metadata) -> [(usize, u32); 9] {
+    [
+        (0, meta.ctime() as u32),
+        (4, meta.ctime_nsec() as u32),
+        (8, meta.mtime() as u32),
+        (12, meta.mtime_nsec() as u32),
+        (DEVICE, meta.dev() as u32),
+        (20, meta.ino() as u32),
+        (28, meta.uid()),
+        (32, meta.gid()),
+        (36, meta.size() as u32),
+    ]
 }
 
 /// Git's variable-length number at `at`, and the position after it.

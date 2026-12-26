@@ -1,5 +1,5 @@
 use crate::add::{self, Request};
-use crate::include;
+use crate::{clean, include};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 pub struct Repo {
     pub root: PathBuf,
     pub common: PathBuf,
+    /// The commit that was checked out when the command started. None: there is no commit yet.
+    pub head: Option<String>,
     remote: OnceLock<Option<String>>,
 }
 
@@ -48,21 +50,25 @@ pub struct Commit {
 
 impl Repo {
     pub fn discover(dir: &Path) -> Result<Repo> {
-        let out = git(
-            dir,
-            &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
-        )
-        .context("not inside a git worktree")?;
-        let (root, common) = out.split_once('\n').context("unexpected git rev-parse output")?;
-        Ok(Repo { root: root.into(), common: common.into(), remote: OnceLock::new() })
+        let out = run(dir, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "HEAD"], &[], None)?;
+        // Without a commit git fails at HEAD, after it has printed the paths.
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let [root, common, head] = lines[..] else { bail!("not inside a git worktree: {}", out.stderr.trim()) };
+        Ok(Repo { head: out.ok().then(|| head.to_string()), ..Repo::at(root.into(), common.into()) })
     }
 
     /// Also from a bare repository or a git directory, which has no root: there it is the git directory.
     pub fn discover_bare(dir: &Path) -> Result<Repo> {
         Repo::discover(dir).or_else(|_| {
             let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).context("not inside a git repository")?;
-            Ok(Repo { root: common.clone().into(), common: common.into(), remote: OnceLock::new() })
+            let repo = Repo::at(common.clone().into(), common.into());
+            let head = repo.try_git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
+            Ok(Repo { head: head.ok().then(|| head.stdout.trim().to_string()), ..repo })
         })
+    }
+
+    pub fn at(root: PathBuf, common: PathBuf) -> Repo {
+        Repo { root, common, head: None, remote: OnceLock::new() }
     }
 
     /// The runner this clone follows (`git config runway.remote <name>`): its queue is the
@@ -146,7 +152,12 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// Applies ref updates atomically. Ok(false) means a compare-and-swap lost: reload and retry.
 pub fn tx(repo: &Repo, lines: &[String]) -> Result<bool> {
-    let out = run(&repo.root, &["update-ref", "--stdin"], &[], Some(&(lines.join("\n") + "\n")))?;
+    tx_in(&repo.root, lines)
+}
+
+/// The same from the worktree `dir`, whose HEAD the updates can then name.
+pub fn tx_in(dir: &Path, lines: &[String]) -> Result<bool> {
+    let out = run(dir, &["update-ref", "--stdin"], &[], Some(&(lines.join("\n") + "\n")))?;
     if out.ok() {
         return Ok(true);
     }
@@ -307,13 +318,14 @@ pub fn replay(repo: &Repo, tip: &str, tip_tree: &str, commits: &[Commit]) -> Res
     Ok(Replay::Tip { sha: tip, tree: tip_tree })
 }
 
-/// Puts `wt` at `sha` with no untracked files; ignored build caches stay warm.
+/// Puts `wt` at `sha`, on `branch` if one is named, with no untracked files; ignored build caches stay warm.
 /// A missing worktree is made with `git <add_cmd> add`, or without one with clones of this checkout's files.
 /// It gets the ignored files that `include` names, unless it has them.
-pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, add_cmd: Option<&str>, include: Vec<String>) -> Result<()> {
+pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, branch: Option<&str>, add_cmd: Option<&str>, include: Vec<String>) -> Result<()> {
+    let on = branch.map_or(vec!["--detach"], |branch| vec!["-B", branch]);
     if wt.join(".git").exists() {
-        git(wt, &["checkout", "--quiet", "--detach", "--force", sha])?;
-        git(wt, &["clean", "--quiet", "-fd"])?;
+        git(wt, &[&["checkout", "--quiet", "--force"], &on[..], &[sha]].concat())?;
+        clean::clean(wt, sha.len() / 2)?;
         include::place(repo, &repo.root, wt, &include)?;
         return Ok(());
     }
@@ -321,14 +333,16 @@ pub fn checkout_clean(repo: &Repo, wt: &Path, sha: &str, add_cmd: Option<&str>, 
     if wt.exists() {
         std::fs::remove_dir_all(wt)?;
     }
-    let options = ["--quiet", "--detach", "--force"];
     if let Some(cmd) = add_cmd {
         let path = wt.to_str().context("non-utf8 worktree path")?;
-        repo.git(&[&[cmd, "add"], &options[..], &[path, sha]].concat())?;
+        repo.git(&[cmd, "add", "--quiet", "--detach", "--force", path, sha])?;
+        if branch.is_some() {
+            git(wt, &[&["checkout", "--quiet"], &on[..]].concat())?;
+        }
         return Ok(());
     }
-    let request = Request { options: options.map(String::from).to_vec(), place: wt.into(), commit: Some(sha.into()), include, sparse: vec![] };
-    add::create(repo, &request)?;
+    let options = [&["--quiet", "--force"], &on[..]].concat().into_iter().map(String::from).collect();
+    add::create(repo, &Request { options, place: wt.into(), commit: Some(sha.into()), include, sparse: vec![] })?;
     Ok(())
 }
 
@@ -339,7 +353,8 @@ pub fn worktrees(repo: &Repo) -> Result<Vec<Worktree>> {
         let mut wt = Worktree { path: PathBuf::new(), head: String::new(), branch: None };
         for line in block.lines() {
             if let Some(path) = line.strip_prefix("worktree ") {
-                wt.path = path.into();
+                // Git keeps the letter case it was given, also where the disk has another.
+                wt.path = Path::new(path).canonicalize().unwrap_or(path.into());
             }
             if let Some(head) = line.strip_prefix("HEAD ") {
                 wt.head = head.into();
@@ -358,10 +373,6 @@ pub fn worktrees(repo: &Repo) -> Result<Vec<Worktree>> {
 pub fn current_branch(dir: &Path) -> Result<Option<String>> {
     let out = run(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[], None)?;
     Ok(out.ok().then(|| out.stdout.trim().to_string()))
-}
-
-pub fn is_dirty(dir: &Path) -> Result<bool> {
-    Ok(!git(dir, &["status", "--porcelain", "--untracked-files=no"])?.is_empty())
 }
 
 pub fn short(sha: &str) -> &str {

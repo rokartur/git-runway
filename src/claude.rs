@@ -1,6 +1,6 @@
 use crate::add::{self, Request};
 use crate::git::{self, Repo};
-use crate::include;
+use crate::{include, remove};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
@@ -18,7 +18,7 @@ pub fn run(name: &str) -> Result<i32> {
         "worktree-create" => println!("{}", create(&input)?.display()),
         "worktree-remove" => {
             let path = Path::new(input["worktree_path"].as_str().context("no worktree_path in the hook's input")?);
-            if let Some(kept) = remove(&Repo::discover(path)?.common, path)? {
+            if let Some(kept) = remove(&Repo::discover(path)?, path)? {
                 eprintln!("{kept}");
             }
         }
@@ -59,10 +59,10 @@ fn create(input: &Value) -> Result<PathBuf> {
         options: vec!["-b".into(), format!("worktree-{name}")],
         place: place.clone(),
         commit: Some(commit),
-        include: include::listed(&repo.root)?,
+        include: include::listed(&repo, &repo.root)?,
         sparse: paths(&setting("sparsePaths")),
     };
-    for (path, why) in add::create(&repo, &request)? {
+    for (path, why) in add::create(&repo, &request)?.1 {
         eprintln!("{path} is not included: {why}");
     }
     for path in paths(&setting("symlinkDirectories")) {
@@ -78,12 +78,14 @@ fn create(input: &Value) -> Result<PathBuf> {
 }
 
 /// Removes a worktree without changes, and its branch when that is merged. Some: the branch stays, and why.
-fn remove(common: &Path, path: &Path) -> Result<Option<String>> {
+fn remove(repo: &Repo, path: &Path) -> Result<Option<String>> {
     let branch = git::current_branch(path)?;
     let name = path.to_str().context("non-utf8 worktree path")?;
-    git::git(common, &["worktree", "remove", name]).with_context(|| format!("{name} stays: commit or drop its changes, or unlock it"))?;
+    if !remove::remove(repo, path, 0)? {
+        git::git(&repo.common, &["worktree", "remove", name]).with_context(|| format!("{name} stays: commit or drop its changes, or unlock it"))?;
+    }
     let Some(branch) = branch.filter(|branch| branch.starts_with("worktree-")) else { return Ok(None) };
-    let deleted = git::run(common, &["branch", "--delete", &branch], &[], None)?;
+    let deleted = git::run(&repo.common, &["branch", "--delete", &branch], &[], None)?;
     Ok((!deleted.ok()).then(|| format!("the branch {branch} stays: {}", deleted.stderr.trim())))
 }
 
@@ -91,7 +93,7 @@ fn cleanup() -> Result<i32> {
     let repo = project(Some("."))?;
     let (mut removed, mut kept) = (vec![], vec![]);
     for wt in git::worktrees(&repo)?.into_iter().filter(|wt| wt.path.starts_with(repo.root.join(PLACE))) {
-        match remove(&repo.common, &wt.path) {
+        match remove(&repo, &wt.path) {
             Ok(note) => removed.push(json!({ "worktree": wt.path, "note": note })),
             Err(error) => kept.push(json!({ "worktree": wt.path, "why": format!("{error:#}") })),
         }

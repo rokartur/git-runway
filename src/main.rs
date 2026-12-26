@@ -2,6 +2,7 @@ mod add;
 mod adopt;
 mod card;
 mod claude;
+mod clean;
 mod cmd;
 mod compact;
 mod config;
@@ -13,6 +14,7 @@ mod include;
 mod index;
 mod mcp;
 mod plan;
+mod remove;
 mod search;
 mod share;
 mod spare;
@@ -178,7 +180,8 @@ fn run(command: Cmd) -> Result<i32> {
             mcp::serve()?;
             return Ok(0);
         }
-        Cmd::List(_) | Cmd::Remove(_) | Cmd::Move(_) | Cmd::Lock(_) | Cmd::Unlock(_) | Cmd::Prune(_) | Cmd::Repair(_) => {
+        Cmd::Remove(_) => return remove::command(&std::env::args().skip(1).collect::<Vec<_>>()),
+        Cmd::List(_) | Cmd::Move(_) | Cmd::Lock(_) | Cmd::Unlock(_) | Cmd::Prune(_) | Cmd::Repair(_) => {
             return add::pass_to_git(&std::env::args().skip(1).collect::<Vec<_>>());
         }
         Cmd::Hook { ref name, .. } if name.starts_with("worktree-") => return claude::run(name),

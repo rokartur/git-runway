@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::git::{self, Repo};
-use crate::include;
 use crate::state::{del, meta, now, put, Entry, Lease, Snapshot, NS};
+use crate::{clean, include};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -19,14 +19,19 @@ pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&s
     if let Some(lease) = leases.iter().find(|lease| lease.value.task == task) {
         return Ok(started(repo, config, &lease.name, &lease.value, false));
     }
-    if !repo.try_git(&["check-ref-format", "--branch", task])?.ok() {
+    // Git makes a ref of these two, but takes neither as the name of a branch.
+    if task.starts_with('-') || task == "HEAD" {
         bail!("{task:?} is not a valid branch name");
-    }
-    if repo.try_git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{task}")])?.ok() {
-        bail!("branch {task} already exists: pick another task name");
     }
     let parent = from.unwrap_or(&config.target);
     let Some(base) = branch_tip(repo, parent)? else { bail!("no branch {parent} to start from") };
+    // Git looks and creates in one step: of two agents with the same task one gets an error, and the branch
+    // that is deleted after a failure below is always the one made here.
+    let branch = format!("refs/heads/{task}");
+    let made = repo.try_git(&["update-ref", &branch, &base, ""])?;
+    if !made.ok() {
+        bail!("no new branch {task}, pick another task name: {}", made.stderr.trim());
+    }
     let lease = Lease {
         task: task.to_string(),
         goal: goal.map(String::from),
@@ -47,18 +52,16 @@ pub fn start(repo: &Repo, config: &Config, task: &str, by: &str, from: Option<&s
     };
     let prepared = prepare(repo, config, &base, &slot, task);
     if prepared.is_err() {
-        // Without this a failed checkout would keep the slot leased forever.
-        repo.git(&["update-ref", "-d", &format!("{}wt/{slot}", crate::state::NS)])?;
+        // Without this a failed checkout would keep the slot leased and the name taken forever.
+        git::tx(repo, &[del(&format!("wt/{slot}"), &sha), format!("delete {branch} {base}")])?;
     }
     prepared?;
     Ok(started(repo, config, &slot, &lease, true))
 }
 
 fn prepare(repo: &Repo, config: &Config, base: &str, slot: &str, task: &str) -> Result<()> {
-    let path = slot_path(repo, config, slot);
-    git::checkout_clean(repo, &path, base, config.worktree_cmd.as_deref(), include::listed(&repo.root)?)?;
-    git::git(&path, &["checkout", "--quiet", "-b", task])?;
-    Ok(())
+    let include = include::listed(repo, &repo.root)?;
+    git::checkout_clean(repo, &slot_path(repo, config, slot), base, Some(task), config.worktree_cmd.as_deref(), include)
 }
 
 fn branch_tip(repo: &Repo, branch: &str) -> Result<Option<String>> {
@@ -129,33 +132,63 @@ fn started(repo: &Repo, config: &Config, slot: &str, lease: &Lease, created: boo
     })
 }
 
-/// Why the leased worktree must not be recycled yet, or None when nothing would be lost.
-/// Why the task's worktree cannot be recycled. `landed` is the head of its item that just
-/// landed: a stacked branch at that head still holds its parent's commits, which is fine.
-pub fn busy(repo: &Repo, config: &Config, lease: &Entry<Lease>, landed: Option<&str>) -> Result<Option<String>> {
-    let target = &config.target;
-    let path = slot_path(repo, config, &lease.name);
-    if path.join(".git").exists() && !git::git(&path, &["status", "--porcelain"])?.is_empty() {
-        return Ok(Some("it has uncommitted or untracked files".into()));
-    }
-    let Some(tip) = branch_tip(repo, &lease.value.task)? else { return Ok(None) };
-    if landed == Some(tip.as_str()) {
-        return Ok(None);
-    }
-    let pending = git::unlanded(repo, target, &tip, &[])?.len();
-    Ok((pending > 0).then(|| format!("{pending} commits of {} are not on {target}", lease.value.task)))
+/// The commits that a task's worktree and its branch are at. None: it does not exist.
+pub struct Tips {
+    worktree: Option<String>,
+    branch: Option<String>,
 }
 
-/// Returns the worktree to the pool: detached at the target, task branch deleted.
-pub fn free(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<()> {
+fn tips(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<Tips> {
     let path = slot_path(repo, config, &lease.name);
-    if path.join(".git").exists() {
-        git::git(&path, &["checkout", "--quiet", "--detach", "--force", &config.target])?;
-        git::git(&path, &["clean", "--quiet", "-fd"])?;
+    let worktree = if path.join(".git").exists() { Some(git::git(&path, &["rev-parse", "HEAD"])?) } else { None };
+    Ok(Tips { worktree, branch: branch_tip(repo, &lease.value.task)? })
+}
+
+/// Where the worktree and the branch are when nothing would be lost with them, or else why they cannot go yet.
+/// `landed` is the head of the task's item that just landed: a stacked branch at that head still holds its
+/// parent's commits, which is fine.
+pub fn settled(repo: &Repo, config: &Config, lease: &Entry<Lease>, landed: Option<&str>) -> Result<Result<Tips, String>> {
+    let target = &config.target;
+    let path = slot_path(repo, config, &lease.name);
+    // Before the checks, so that `free` notices a commit made since.
+    let tips = tips(repo, config, lease)?;
+    let is_clean = tips.worktree.is_none()
+        || clean::is_clean(&path, lease.sha.len() / 2)
+        || git::git(&path, &["status", "--porcelain"])?.is_empty();
+    if !is_clean {
+        return Ok(Err("it has uncommitted or untracked files".into()));
     }
-    repo.try_git(&["branch", "--quiet", "-D", "--", &lease.value.task])?;
-    git::tx(repo, &[del(&format!("wt/{}", lease.name), &lease.sha)])?;
-    Ok(())
+    let Some(branch) = tips.branch.as_deref().filter(|tip| landed != Some(*tip)) else { return Ok(Ok(tips)) };
+    let pending = git::unlanded(repo, target, branch, &[])?.len();
+    Ok(if pending == 0 { Ok(tips) } else { Err(format!("{pending} commits of {} are not on {target}", lease.value.task)) })
+}
+
+/// Returns the worktree to the pool: detached, the task branch deleted. `start` brings the files up to date.
+/// False: nothing is done, because there was a commit after the look at the `tips`.
+pub fn free(repo: &Repo, config: &Config, lease: &Entry<Lease>, tips: &Tips) -> Result<bool> {
+    let task = &lease.value.task;
+    let path = slot_path(repo, config, &lease.name);
+    let mut dir = &repo.root;
+    let mut lines = vec![];
+    if let Some(head) = &tips.worktree {
+        dir = &path;
+        // Git refuses to do this together with the branch that HEAD is on. After a run that was cut short
+        // between the two the next one starts over.
+        lines.extend(["start".into(), "option no-deref".into(), format!("update HEAD {head} {head}"), "commit".into()]);
+    }
+    lines.push("start".to_string());
+    lines.extend(tips.branch.as_ref().map(|tip| format!("delete refs/heads/{task} {tip}")));
+    lines.extend([del(&format!("wt/{}", lease.name), &lease.sha), "commit".into()]);
+    let freed = git::tx_in(dir, &lines)?;
+    if freed && config_names(repo, task) {
+        // As `git branch -D` does. A later task of this name would get the upstream of this one.
+        repo.try_git(&["config", "--remove-section", &format!("branch.{task}")])?;
+    }
+    Ok(freed)
+}
+
+fn config_names(repo: &Repo, branch: &str) -> bool {
+    std::fs::read_to_string(repo.common.join("config")).is_ok_and(|config| config.contains(&format!("[branch \"{branch}\"]")))
 }
 
 pub fn release(repo: &Repo, config: &Config, task: &str, force: bool) -> Result<Value> {
@@ -165,19 +198,25 @@ pub fn release(repo: &Repo, config: &Config, task: &str, force: bool) -> Result<
         bail!("no leased worktree for task {task}");
     };
     let mut reply = json!({ "released": task, "worktree": slot_path(repo, config, &lease.name) });
-    if let Some(reason) = busy(repo, config, lease, None)? {
-        if !force {
+    let tips = match settled(repo, config, lease, None)? {
+        Ok(tips) => tips,
+        Err(reason) if !force => {
             bail!("{task} is kept: {reason}. Land it, or take it out of the worktree with: git airfield release {task} --force");
         }
-        let kept = keep(repo, config, lease)?;
-        reply["next"] = json!([format!("git branch {task} {kept}   # brings the work back")]);
-        reply["kept"] = json!(kept);
+        Err(_) => {
+            let kept = keep(repo, config, lease)?;
+            reply["next"] = json!([format!("git branch {task} {kept}   # brings the work back")]);
+            reply["kept"] = json!(kept);
+            self::tips(repo, config, lease)?
+        }
+    };
+    if !free(repo, config, lease, &tips)? {
+        bail!("{task} is kept: there was a commit just now");
     }
-    free(repo, config, lease)?;
     Ok(reply)
 }
 
-/// Snapshots the task's commits and uncommitted files into refs/runway/kept/<task>.
+/// Moves the task's commits and uncommitted files out of the worktree, into refs/runway/kept/<task>.
 fn keep(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<String> {
     let path = slot_path(repo, config, &lease.name);
     let name = format!("{NS}kept/{}", lease.value.task);
@@ -193,5 +232,39 @@ fn keep(repo: &Repo, config: &Config, lease: &Entry<Lease>) -> Result<String> {
     }
     let commit = commit.with_context(|| format!("nothing to keep for {}", lease.value.task))?;
     repo.git(&["update-ref", &name, &commit])?;
+    if path.join(".git").exists() {
+        // The snapshot has the files that were untracked, and so has the index: this deletes them.
+        git::git(&path, &["checkout", "--quiet", "--force", "--detach", &config.target])?;
+    }
     Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config;
+
+    #[test]
+    fn a_commit_after_the_last_look_keeps_the_task() {
+        let dir = std::env::temp_dir().join(format!("runway-late-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "T"], &["config", "user.email", "t@example.com"]] {
+            git::git(&dir, args).unwrap();
+        }
+        std::fs::write(dir.join(config::FILE), config::STARTER).unwrap();
+        git::git(&dir, &["add", config::FILE]).unwrap();
+        git::git(&dir, &["commit", "-q", "-m", "init"]).unwrap();
+        let repo = Repo::discover(&dir).unwrap();
+        let config = config::load(&repo).unwrap();
+        start(&repo, &config, "job", "me", None, None).unwrap();
+        let leases = || Snapshot::load(&repo).unwrap().list::<Lease>("wt/").unwrap();
+        let seen = settled(&repo, &config, &leases()[0], None).unwrap().unwrap();
+        let wt = slot_path(&repo, &config, "slot-1");
+        git::git(&wt, &["commit", "-q", "--allow-empty", "-m", "late"]).unwrap();
+
+        assert!(!free(&repo, &config, &leases()[0], &seen).unwrap());
+        assert_eq!((leases().len(), git::current_branch(&wt).unwrap().as_deref()), (1, Some("job")));
+        assert_eq!(git::git(&dir, &["log", "-1", "--format=%s", "job"]).unwrap(), "late");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

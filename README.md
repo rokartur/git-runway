@@ -7,7 +7,7 @@ verifies branches in batches, and only passing work reaches `main`.
 Up to v0.2.0 this tool was called git-runway and had only the queue. The queue keeps that
 name inside: `.runway.toml`, `refs/runway` and the `runway_*` MCP tools are as they were.
 
-## A worktree for 23 MiB, not 308
+## A worktree for 28 MiB, not 327
 
 ```sh
 git airfield add -b feat/login               # ../repo-feat-login, on a new branch
@@ -15,16 +15,18 @@ git airfield add -b fix ../fix origin/main   # the arguments of git worktree add
 git airfield remove ../fix
 ```
 
-A new worktree of next.js (37,825 files), one run on a Mac Studio (M1 Max, APFS, Git 2.54):
+A worktree of next.js (37,825 files), median of 5 runs on a Mac Studio (M1 Max, APFS, Git 2.54):
 
-| | `git worktree add` | `git airfield add` | with a spare from `warm` |
+| | `git worktree` | `git airfield` | with a spare from `warm` |
 | --- | ---: | ---: | ---: |
-| disk space | 308 MiB | 23 MiB | |
-| time | 4.5 s | 2.7 s | 0.4 s |
+| disk space | 327 MiB | 28 MiB | |
+| `add` | 4.9 s | 1.2 s | 0.1 s |
+| `remove` | 4.3 s | 0.3 s | |
 
 It works on APFS, and on Btrfs and XFS with reflinks. Elsewhere git writes the files as usual.
 The result is an ordinary worktree with the files, modes and index that git would make. A file
-is a clone of the one in the nearest checkout, and an edit on one side stays there.
+is a clone of the one in the nearest checkout, and an edit on one side stays there. `remove`
+returns while the files are still being deleted in the background.
 
 <details>
 <summary><b>Worktree commands</b>: ignored files, a spare, worktrees you have already</summary>
@@ -36,7 +38,8 @@ is a clone of the one in the nearest checkout, and an edit on one side stays the
 | `warm <branch>`, `cool` | keep a spare checkout of the branch, which the next `add` takes over; stop that |
 | `compact [worktree]` | make a worktree share the files that another checkout has too. `--yes` does it, without it you see how much |
 | `adopt --worktrees-dir <dir>` | move the main checkout and its worktrees to `<dir>/main` and `<dir>/<branch>`. `--yes` does it, without it you see the moves |
-| `list`, `remove`, `move`, `lock`, `unlock`, `prune`, `repair` | the command of `git worktree` |
+| `remove` | as `git worktree remove`, but the files are deleted in the background. It refuses when another worktree is inside |
+| `list`, `move`, `lock`, `unlock`, `prune`, `repair` | the command of `git worktree` |
 
 **Ignored files.** `.worktreeinclude` in the root of a checkout lists, in the syntax of
 `.gitignore`, what a new worktree gets as well: a `.env`, `node_modules/`. Only files that git
@@ -44,17 +47,17 @@ ignores in both checkouts are cloned, and none is overwritten. They are there be
 `post-checkout` hook runs. The reply names each one that was left out, and why.
 
 **How `add` works.** Git registers the worktree without files. Whole directories are cloned where
-every file fits, single files elsewhere. `git hash-object` then reads each clone, and only one
-with the object id of the commit is recorded in the index. `git reset --hard`, the last step of
-`git worktree add` too, writes the rest: files with a filter such as Git LFS, `ident`, another
-encoding or CRLF, and all that differ. With a sparse checkout, `core.autocrlf=true` or
-`core.eol=crlf` git writes everything. A clone keeps the modification time of the file it comes
-from, on macOS also its extended attributes. A failed or interrupted `add` removes the worktree
-again.
+every file fits, single files elsewhere. A clone counts as checked out when the file it comes from
+is unchanged by the same times, inode and size that `git status` goes by, and has the size of the
+blob. In doubt `git hash-object` reads it. Git writes the rest: files with a filter such as Git
+LFS, `ident`, another encoding or CRLF, and all that differ. With a sparse checkout,
+`core.autocrlf=true` or `core.eol=crlf` git writes everything. A clone keeps the modification
+time of the file it comes from, on macOS also its extended attributes. A failed or interrupted
+`add` removes the worktree again.
 
-**`warm`** sets a `reference-transaction` hook in the repository's config, which runs a short
-shell check on every ref update and brings the spare up to date after a commit to the branch.
-That needs git 2.54. With an older git the spare is renewed only after it was used.
+**`warm`** keeps the spare in `.git/airfield/spare`. The next `add` or `start` moves it into place,
+and git writes what differs, up to 1,000 files. A new spare is then made in the background. The
+queue also brings the spare up to date after each batch that lands.
 
 **`compact`** and **`adopt`** are for a quiet moment: close the editors, agents and builds in
 those worktrees first. `compact` compares the bytes, swaps the files in one step and, on macOS,
@@ -153,7 +156,7 @@ One path instead of switches. The worktree commands are counted here too.
 | commands                    |     27 |    21 + 13 |
 | command-line flags          |     58 |          8 |
 | config keys                 |     62 |         16 |
-| Rust lines in `src/`        | 15,901 |      5434 |
+| Rust lines in `src/`        | 15,901 |      5833 |
 | direct crate dependencies   |     11 |         10 |
 
 ## Use

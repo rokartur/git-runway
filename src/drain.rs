@@ -2,8 +2,11 @@ use crate::card::{self, Card};
 use crate::config::{self, Config};
 use crate::gate::{self, Failure};
 use crate::git::{self, short, Replay, Repo};
+use crate::hook;
 use crate::plan;
 use crate::search::{self, Found};
+use crate::share::parallel;
+use crate::spare;
 use crate::state::{del, meta, now, put, same, Claim, Entry, Failed, Item, Lease, Lock, Pause, Snapshot, NS};
 use crate::wt;
 use anyhow::{bail, Result};
@@ -43,9 +46,8 @@ pub fn drain(repo: &Repo) -> Result<Value> {
 }
 
 /// Starts a background drain unless one is running or the queue is paused.
-pub fn ensure_drain(repo: &Repo) -> Result<()> {
-    let snap = Snapshot::load(repo)?;
-    if repo.remote().is_some() || snap.sha("paused").is_some() || drain_pid(&snap)?.is_some() {
+pub fn ensure_drain(repo: &Repo, snap: &Snapshot) -> Result<()> {
+    if repo.remote().is_some() || snap.sha("paused").is_some() || drain_pid(snap)?.is_some() {
         return Ok(());
     }
     std::fs::create_dir_all(repo.runway_dir())?;
@@ -291,7 +293,7 @@ fn suspect(probe: &Probe, n: usize, fail: &Failure) -> Result<Option<usize>> {
 fn run_probes(probe: &Probe, prefixes: &[usize], tally: &mut Tally) -> Result<Vec<Option<Failure>>> {
     let slot = |index: usize| probe.repo.runway_dir().join("verify").join(index.to_string());
     for (index, &prefix) in prefixes.iter().enumerate() {
-        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix], None, vec![])?;
+        git::checkout_clean(probe.repo, &slot(index), &probe.tips[prefix], None, None, vec![])?;
     }
     let verdicts: Vec<Result<gate::Verdict>> = std::thread::scope(|scope| {
         let running: Vec<_> = prefixes
@@ -380,14 +382,20 @@ fn sync_checkouts(repo: &Repo, target: &str, old: &str, new: &str, warnings: &mu
 }
 
 fn after_land(repo: &Repo, config: &Config, snap: &Snapshot, items: &[&Entry<Item>], tip: &str) -> Result<()> {
+    if spare::path(repo).exists() {
+        hook::in_background(repo, "refill")?;
+    }
     let leases: Vec<Entry<Lease>> = snap.list("wt/")?;
-    for item in items {
-        let lease = leases.iter().find(|lease| Some(&lease.value.task) == item.value.branch.as_ref());
-        if let Some(lease) = lease {
-            if wt::busy(repo, config, lease, Some(&item.value.head))?.is_none() {
-                wt::free(repo, config, lease)?;
-            }
+    let leased: Vec<(&Entry<Item>, &Entry<Lease>)> =
+        items.iter().filter_map(|item| Some((*item, leases.iter().find(|lease| Some(&lease.value.task) == item.value.branch.as_ref())?))).collect();
+    // Git reads a whole worktree to answer this.
+    let settled = parallel(leased.len(), |at| wt::settled(repo, config, leased[at].1, Some(&leased[at].0.value.head)));
+    for ((_, lease), settled) in leased.iter().zip(settled) {
+        if let Ok(tips) = settled? {
+            wt::free(repo, config, lease, &tips)?;
         }
+    }
+    for item in items {
         if let Some(hook) = &config.hooks.landed {
             let input = json!({ "id": item.value.id, "head": item.value.head, "tip": tip }).to_string();
             let envs = [("RUNWAY_ITEM", item.value.id.as_str()), ("RUNWAY_TIP", tip)];

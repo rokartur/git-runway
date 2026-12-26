@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const GUIDE: &str = include_str!("../GUIDE.md");
 
@@ -55,12 +55,15 @@ pub fn init(repo: &Repo) -> Result<Value> {
 pub fn submit(repo: &Repo, urgent: bool, wait: bool) -> Result<Value> {
     let config = config::load(repo)?;
     let target = &config.target;
-    let head = repo.git(&["rev-parse", "HEAD"])?;
+    let head = repo.head.clone().context("there is no commit yet")?;
     let branch = git::current_branch(&repo.root)?;
     if branch.as_ref() == Some(target) {
         bail!("this is {target}: commit on a task branch (git airfield start <task>), then submit there");
     }
-    if git::is_dirty(&repo.root)? {
+    // With --wait nobody is told about untracked files, and git does not have to look for them.
+    let status = repo.git(&["status", "--porcelain", if wait { "--untracked-files=no" } else { "--untracked-files=normal" }])?;
+    let (untracked, changed): (Vec<&str>, Vec<&str>) = status.lines().partition(|line| line.starts_with("??"));
+    if !changed.is_empty() {
         bail!("uncommitted changes would not be queued: commit them, then submit again");
     }
     if git::unlanded(repo, target, &head, &[])?.is_empty() {
@@ -75,7 +78,9 @@ pub fn submit(repo: &Repo, urgent: bool, wait: bool) -> Result<Value> {
         }
         None => {
             let item = enqueue(repo, target, &id, &head, branch, priority, &agent(repo))?;
-            ensure_drain(repo)?;
+            if !wait {
+                ensure_drain(repo, &Snapshot::load(repo)?)?;
+            }
             Some(item)
         }
     };
@@ -90,9 +95,8 @@ pub fn submit(repo: &Repo, urgent: bool, wait: bool) -> Result<Value> {
         "after": queued.map(|item| item.after),
         "next": [format!("git airfield wait {id}")],
     });
-    let untracked = repo.git(&["status", "--porcelain"])?.lines().filter(|line| line.starts_with("??")).count();
-    if untracked > 0 {
-        reply["warning"] = json!(format!("{untracked} untracked files are not part of this submit"));
+    if !untracked.is_empty() {
+        reply["warning"] = json!(format!("{} untracked files are not part of this submit", untracked.len()));
     }
     Ok(reply)
 }
@@ -230,6 +234,8 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
         Some(id) => id,
         None => git::current_branch(&repo.root)?.context("detached HEAD: pass the item id")?,
     };
+    let started = Instant::now();
+    let mut drain_started: Option<Instant> = None;
     let mut seen: Option<Item> = None;
     let mut log_without_trace = None;
     let mut log_while_queued = None;
@@ -262,8 +268,8 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
             let lease = snap.list::<Lease>("wt/")?.into_iter().find(|lease| lease.value.task == id);
             if let Some(lease) = lease.filter(|_| repo.remote().is_some() && reply["state"] == "landed") {
                 let tip = repo.git(&["rev-parse", &format!("refs/heads/{id}")])?;
-                if wt::busy(repo, &config, &lease, Some(&tip))?.is_none() {
-                    wt::free(repo, &config, &lease)?;
+                if let Ok(tips) = wt::settled(repo, &config, &lease, Some(&tip))? {
+                    wt::free(repo, &config, &lease, &tips)?;
                 }
             }
             return Ok(reply);
@@ -281,8 +287,13 @@ pub fn wait_for(repo: &Repo, id: Option<String>) -> Result<Value> {
                 "next": [format!("git airfield status {on}"), format!("git airfield wait {id}   # after {on} is fixed")],
             }));
         }
-        ensure_drain(repo)?;
-        std::thread::sleep(Duration::from_millis(100));
+        // It takes a moment until a drain has its lock. One started meanwhile would only find that taken.
+        if drain_started.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            ensure_drain(repo, &snap)?;
+            drain_started = Some(Instant::now());
+        }
+        // Every look starts a git process: often for a gate of a second, seldom for one of ten minutes.
+        std::thread::sleep((started.elapsed() / 10).clamp(Duration::from_millis(20), Duration::from_secs(1)));
     }
 }
 
@@ -556,7 +567,7 @@ pub fn retry(repo: &Repo, id: &str) -> Result<Value> {
             break;
         }
     }
-    ensure_drain(repo)?;
+    ensure_drain(repo, &Snapshot::load(repo)?)?;
     Ok(queued)
 }
 
@@ -628,7 +639,7 @@ pub fn pause(repo: &Repo, reason: Option<String>) -> Result<Value> {
 pub fn resume(repo: &Repo) -> Result<Value> {
     on_the_runner(repo)?;
     repo.git(&["update-ref", "-d", &format!("{NS}paused")])?;
-    ensure_drain(repo)?;
+    ensure_drain(repo, &Snapshot::load(repo)?)?;
     Ok(json!({ "paused": null }))
 }
 
@@ -698,8 +709,9 @@ pub fn doctor(repo: &Repo) -> Result<Value> {
     let minor: u32 = parts.next().unwrap_or("0").parse()?;
     check("git >= 2.38", (major, minor) >= (2, 38), format!("{version} has no `merge-tree --write-tree`: upgrade git"));
 
+    let hooks = hook::dir(repo)?;
     for name in hook::NAMES {
-        check(&format!("{name} hook"), hook::installed(repo, name)?, "git airfield init".into());
+        check(&format!("{name} hook"), hook::installed(&hooks, name), "git airfield init".into());
     }
     let snap = Snapshot::load(repo)?;
     let paused = snap.get::<Pause>("paused")?.map(|pause| pause.value.reason);
