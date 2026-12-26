@@ -211,8 +211,9 @@ impl Run<'_> {
             }
             let stopped = self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
             if stopped || Instant::now() >= deadline {
-                // The gate runs in its own process group, so its children die with it.
-                Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status()?;
+                // The gate runs in its own process group, so its children die with it. Without the `--` procps 4.0.4
+                // (Ubuntu 24.04) reads only the first digit: -19999 is -1, every process of the user.
+                Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status()?;
                 child.wait()?;
                 return Ok(End { code: None, timed_out: !stopped, stopped });
             }
